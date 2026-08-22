@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """
-Minimal Terminal Quran Recitation Player
-Features:
-- First-run folder prompt (saved in ~/.config/quran_player/config.json)
-- Scans all recitations recursively & shuffles them randomly
-- Immediately starts playing on launch
-- Minimal TUI showing Recitation Title, Progress, Current/End Time
-- Controls: [←] Previous, [→] Next, [Space] Pause/Resume, [R] Reshuffle, [Q] Quit
+Minimal Terminal Quran Recitations Player (TUI)
+Enhanced UI inspired by torrent-tui aesthetic:
+- Dual-panel box layout with sidebar, now playing card, and scrollable track queue
+- Soft dark palette, unicode box drawing, and clean progress indicators
+- Full vim/arrow key navigation (j/k/up/down, Enter to jump, Space to pause)
 """
 
 import os
@@ -37,7 +35,7 @@ def get_recitations_dir():
             pass
 
     print("==================================================")
-    print("       🕋 QURAN RECITATIONS TERMINAL PLAYER      ")
+    print("       📖 QURAN RECITATIONS TERMINAL PLAYER       ")
     print("==================================================")
     while True:
         path_str = input("\nEnter the folder path containing your Quran recitations: ").strip()
@@ -141,63 +139,129 @@ def format_time(seconds):
         return f"{h:02d}:{m:02d}:{s:02d}"
     return f"{m:02d}:{s:02d}"
 
+def draw_box(stdscr, y, x, height, width, title="", attr=0):
+    if height < 2 or width < 2:
+        return
+    top_line = "┌" + ("─" * (width - 2)) + "┐"
+    if title:
+        title_str = f" {title} "
+        if len(title_str) < width - 4:
+            top_line = "┌─" + title_str + ("─" * (width - 4 - len(title_str))) + "┐"
+    
+    try:
+        stdscr.addstr(y, x, top_line[:width], attr)
+    except curses.error:
+        pass
+
+    for i in range(1, height - 1):
+        try:
+            stdscr.addstr(y + i, x, "│", attr)
+            stdscr.addstr(y + i, x + width - 1, "│", attr)
+        except curses.error:
+            pass
+
+    bot_line = "└" + ("─" * (width - 2)) + "┘"
+    try:
+        stdscr.addstr(y + height - 1, x, bot_line[:width], attr)
+    except curses.error:
+        pass
+
+def safe_addstr(stdscr, y, x, text, attr=0, max_w=0):
+    h, w = stdscr.getmaxyx()
+    if y < 0 or y >= h or x < 0 or x >= w:
+        return
+    avail = (max_w if max_w > 0 else w - x) - 1
+    if avail <= 0:
+        return
+    try:
+        stdscr.addstr(y, x, text[:avail], attr)
+    except curses.error:
+        pass
+
 def run_tui(stdscr, tracks, folder_path):
     curses.curs_set(0)
     curses.use_default_colors()
     stdscr.nodelay(True)
     stdscr.timeout(100)
 
+    # Color definitions matching dark sleek TUI palette
     if curses.has_colors():
         curses.start_color()
-        curses.init_pair(1, curses.COLOR_GREEN, -1)   # Playing
-        curses.init_pair(2, curses.COLOR_CYAN, -1)    # Info / Progress
-        curses.init_pair(3, curses.COLOR_YELLOW, -1)  # Controls
-        curses.init_pair(4, curses.COLOR_RED, -1)     # Paused
+        curses.init_pair(1, curses.COLOR_CYAN, -1)     # Primary headers / Accent
+        curses.init_pair(2, curses.COLOR_GREEN, -1)    # Active selection / Playing
+        curses.init_pair(3, curses.COLOR_BLUE, -1)     # Box borders / Progress meter
+        curses.init_pair(4, curses.COLOR_YELLOW, -1)   # Warnings / Paused
+        curses.init_pair(5, curses.COLOR_MAGENTA, -1)  # Secondary labels
+
+    c_cyan = curses.color_pair(1) if curses.has_colors() else curses.A_BOLD
+    c_green = curses.color_pair(2) if curses.has_colors() else curses.A_BOLD
+    c_blue = curses.color_pair(3) if curses.has_colors() else curses.A_DIM
+    c_yellow = curses.color_pair(4) if curses.has_colors() else curses.A_BOLD
+    c_magenta = curses.color_pair(5) if curses.has_colors() else curses.A_NORMAL
 
     current_idx = 0
+    selected_idx = 0
+    scroll_offset = 0
+
     mpv = MPVController()
     mpv.start(tracks[current_idx])
 
     paused = False
     last_h, last_w = -1, -1
 
-    def draw_line(y, text, attr=0):
-        if 0 <= y < h:
-            stdscr.move(y, 0)
-            stdscr.clrtoeol()
-            x = max(0, (w - len(text)) // 2)
-            try:
-                stdscr.addstr(y, x, text[:w-1], attr)
-            except curses.error:
-                pass
-
     while True:
         h, w = stdscr.getmaxyx()
 
-        # Only erase screen if window dimensions changed
+        # Minimum terminal size check
+        if h < 12 or w < 50:
+            stdscr.erase()
+            safe_addstr(stdscr, 1, 2, "Terminal window too small! Please enlarge.", c_yellow)
+            stdscr.refresh()
+            time.sleep(0.1)
+            ch = stdscr.getch()
+            if ch in (ord('q'), ord('Q'), 27):
+                break
+            continue
+
         if (h, w) != (last_h, last_w):
             stdscr.erase()
             last_h, last_w = h, w
 
+        # Key handling
         ch = stdscr.getch()
-        if ch in (ord('q'), ord('Q'), 27):  # 'q' or ESC
+        if ch in (ord('q'), ord('Q'), 27):  # 'q' or ESC -> Quit
             break
-        elif ch in (curses.KEY_RIGHT, ord('n')):  # Right Arrow -> Next
-            current_idx = (current_idx + 1) % len(tracks)
+        elif ch in (curses.KEY_DOWN, ord('j')):  # Down / j
+            if selected_idx < len(tracks) - 1:
+                selected_idx += 1
+        elif ch in (curses.KEY_UP, ord('k')):  # Up / k
+            if selected_idx > 0:
+                selected_idx -= 1
+        elif ch in (10, 13, curses.KEY_ENTER):  # Enter -> Play selected track
+            current_idx = selected_idx
             mpv.start(tracks[current_idx])
             paused = False
             stdscr.erase()
-        elif ch in (curses.KEY_LEFT, ord('p')):  # Left Arrow -> Previous
+        elif ch in (curses.KEY_RIGHT, ord('l'), ord('n')):  # Right / l -> Next
+            current_idx = (current_idx + 1) % len(tracks)
+            selected_idx = current_idx
+            mpv.start(tracks[current_idx])
+            paused = False
+            stdscr.erase()
+        elif ch in (curses.KEY_LEFT, ord('h'), ord('p')):  # Left / h -> Previous
             current_idx = (current_idx - 1 + len(tracks)) % len(tracks)
+            selected_idx = current_idx
             mpv.start(tracks[current_idx])
             paused = False
             stdscr.erase()
         elif ch == ord(' '):  # Space -> Pause / Resume
             mpv.toggle_pause()
             paused = not paused
-        elif ch in (ord('r'), ord('R')):  # R -> Reshuffle
+        elif ch in (ord('r'), ord('R')):  # Reshuffle
             random.shuffle(tracks)
             current_idx = 0
+            selected_idx = 0
+            scroll_offset = 0
             mpv.start(tracks[current_idx])
             paused = False
             stdscr.erase()
@@ -208,56 +272,150 @@ def run_tui(stdscr, tracks, folder_path):
         if is_paused_mpv is not None:
             paused = is_paused_mpv
 
-        # Auto-play next track when current track finishes
+        # Auto advance on track completion
         if not mpv.is_running() and not paused:
             current_idx = (current_idx + 1) % len(tracks)
+            selected_idx = current_idx
             mpv.start(tracks[current_idx])
             stdscr.erase()
 
-        # Header
-        header = " 📖 QURAN RECITATIONS PLAYER "
-        draw_line(1, header, curses.A_BOLD)
-        line_str = "─" * min(w - 4, 50)
-        draw_line(2, line_str)
+        # Layout Dimensions
+        sidebar_w = max(22, min(28, w // 4))
+        right_w = w - sidebar_w
+        top_h = 10
+        queue_h = max(3, h - top_h - 1)
 
-        # Track Info
-        current_file = tracks[current_idx]
-        track_title = current_file.stem
-        idx_str = f"Track {current_idx + 1} of {len(tracks)}"
+        # -------------------------------------------------------------
+        # 1. Left Sidebar Box
+        # -------------------------------------------------------------
+        draw_box(stdscr, 0, 0, h - 1, sidebar_w, title=" quran-tui ", attr=c_blue)
 
-        max_title_len = max(10, w - 8)
-        disp_title = track_title if len(track_title) <= max_title_len else track_title[:max_title_len - 3] + "..."
+        safe_addstr(stdscr, 2, 2, "Status", c_magenta | curses.A_BOLD)
+        status_text = "⏸ Paused" if paused else "▶ Playing"
+        status_attr = c_yellow if paused else c_green
+        safe_addstr(stdscr, 3, 4, status_text, status_attr | curses.A_BOLD)
+        safe_addstr(stdscr, 4, 4, "🔀 Shuffled", c_cyan)
 
-        draw_line(4, idx_str, curses.color_pair(2) if curses.has_colors() else curses.A_NORMAL)
+        safe_addstr(stdscr, 7, 2, "Library", c_magenta | curses.A_BOLD)
+        safe_addstr(stdscr, 8, 4, f"Files: {len(tracks)}", c_cyan | curses.A_BOLD)
 
-        status_prefix = "⏸ PAUSED: " if paused else "▶ NOW PLAYING: "
-        status_color = curses.color_pair(4) if paused else (curses.color_pair(1) if curses.has_colors() else curses.A_BOLD)
+        folder_name = folder_path.name
+        safe_addstr(stdscr, 10, 2, "Source Folder", c_magenta | curses.A_BOLD)
+        safe_addstr(stdscr, 11, 4, folder_name, c_cyan, max_w=sidebar_w - 5)
 
-        full_status = f"{status_prefix}{disp_title}"
-        draw_line(6, full_status, status_color | curses.A_BOLD)
+        # -------------------------------------------------------------
+        # 2. Top Right Box (Now Playing Card)
+        # -------------------------------------------------------------
+        draw_box(stdscr, 0, sidebar_w, top_h, right_w, title=" Now Playing ", attr=c_blue)
 
-        # Time & Progress
+        current_track = tracks[current_idx]
+        title_stem = current_track.stem
+
+        playing_badge = "⏸ PAUSED" if paused else "▶ PLAYING"
+        badge_attr = c_yellow if paused else c_green
+        safe_addstr(stdscr, 1, sidebar_w + 3, playing_badge, badge_attr | curses.A_BOLD)
+        track_counter = f"Track {current_idx + 1} of {len(tracks)}"
+        safe_addstr(stdscr, 1, sidebar_w + right_w - len(track_counter) - 3, track_counter, c_magenta)
+
+        title_max_w = right_w - 6
+        disp_title = title_stem if len(title_stem) <= title_max_w else title_stem[:title_max_w - 3] + "..."
+        safe_addstr(stdscr, 3, sidebar_w + 3, disp_title, curses.A_BOLD | (c_green if not paused else c_yellow))
+
+        sep_len = right_w - 6
+        safe_addstr(stdscr, 4, sidebar_w + 3, "─" * sep_len, c_blue)
+
         pos_sec = pos if pos is not None else 0
         dur_sec = dur if dur is not None else 0
-        time_text = f"{format_time(pos_sec)} / {format_time(dur_sec)}"
-        draw_line(8, time_text)
+        pos_str = format_time(pos_sec)
+        dur_str = format_time(dur_sec)
 
-        bar_width = min(w - 10, 40)
-        if bar_width > 5 and dur_sec > 0:
-            filled = int(bar_width * (pos_sec / dur_sec))
-            filled = min(bar_width, max(0, filled))
-            bar = "█" * filled + "░" * (bar_width - filled)
-            bar_str = f"[{bar}]"
-            draw_line(9, bar_str, curses.color_pair(2) if curses.has_colors() else curses.A_NORMAL)
-        else:
-            draw_line(9, "")
+        pct = int((pos_sec / dur_sec) * 100) if dur_sec > 0 else 0
+        pct_str = f" {pct}% "
 
-        # Controls
-        controls = "[←] Prev   [Space] Pause   [→] Next   [R] Reshuffle   [Q] Quit"
-        draw_line(max(11, h - 2), controls, curses.color_pair(3) if curses.has_colors() else curses.A_DIM)
+        safe_addstr(stdscr, 6, sidebar_w + 3, f"{pos_str} / {dur_str}", c_cyan)
+
+        # Progress bar matching torrent-tui style (━━━━━━━ 38% ━━━━━━━)
+        bar_start_x = sidebar_w + 3
+        bar_avail_w = right_w - 6
+        if bar_avail_w > 10 and dur_sec > 0:
+            filled_len = int(bar_avail_w * (pos_sec / dur_sec))
+            filled_len = min(bar_avail_w, max(0, filled_len))
+
+            bar_chars = []
+            for i in range(bar_avail_w):
+                if i < filled_len:
+                    bar_chars.append("━")
+                else:
+                    bar_chars.append("─")
+
+            if bar_avail_w > len(pct_str) + 4:
+                mid = bar_avail_w // 2
+                start_p = mid - (len(pct_str) // 2)
+                for k, char in enumerate(pct_str):
+                    if 0 <= start_p + k < bar_avail_w:
+                        bar_chars[start_p + k] = char
+
+            bar_rendered = "".join(bar_chars)
+            safe_addstr(stdscr, 7, bar_start_x, bar_rendered[:filled_len], c_green | curses.A_BOLD)
+            safe_addstr(stdscr, 7, bar_start_x + filled_len, bar_rendered[filled_len:], c_blue)
+
+        # -------------------------------------------------------------
+        # 3. Bottom Right Box (Queue List Panel)
+        # -------------------------------------------------------------
+        draw_box(stdscr, top_h, sidebar_w, queue_h, right_w, title=" Recitation Queue ", attr=c_blue)
+
+        header_line = "  #   Recitation Track Name"
+        safe_addstr(stdscr, top_h + 1, sidebar_w + 2, header_line, c_cyan | curses.A_BOLD)
+
+        visible_rows = queue_h - 3
+
+        if selected_idx < scroll_offset:
+            scroll_offset = selected_idx
+        elif selected_idx >= scroll_offset + visible_rows:
+            scroll_offset = selected_idx - visible_rows + 1
+
+        for r in range(visible_rows):
+            item_idx = scroll_offset + r
+            if item_idx >= len(tracks):
+                break
+
+            row_y = top_h + 2 + r
+            track_file = tracks[item_idx]
+            stem = track_file.stem
+
+            is_playing_item = item_idx == current_idx
+            is_selected_item = item_idx == selected_idx
+
+            prefix = "> " if is_selected_item else "  "
+            play_icon = "▶ " if is_playing_item else "  "
+
+            row_str = f"{prefix}{play_icon}{item_idx + 1:2d}. {stem}"
+            row_max_w = right_w - 4
+
+            if is_selected_item:
+                attr = c_cyan | curses.A_REVERSE | curses.A_BOLD
+            elif is_playing_item:
+                attr = c_green | curses.A_BOLD
+            else:
+                attr = curses.A_NORMAL
+
+            safe_addstr(stdscr, row_y, sidebar_w + 2, row_str, attr, max_w=row_max_w)
+
+        # -------------------------------------------------------------
+        # 4. Bottom Footer Bar
+        # -------------------------------------------------------------
+        footer_y = h - 1
+        stdscr.move(footer_y, 0)
+        stdscr.clrtoeol()
+
+        left_footer = f" 🔊 {len(tracks)} Tracks | Path: {folder_path.name}"
+        right_footer = "j/k select  Enter play  Space pause  ←/→ skip  r shuffle  q quit "
+
+        safe_addstr(stdscr, footer_y, 0, left_footer, c_blue, max_w=sidebar_w + 10)
+        safe_addstr(stdscr, footer_y, max(sidebar_w + 12, w - len(right_footer) - 1), right_footer, c_cyan | curses.A_DIM)
 
         stdscr.refresh()
-        time.sleep(0.1)
+        time.sleep(0.05)
 
     mpv.stop()
 
