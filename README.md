@@ -1,147 +1,85 @@
-# Quran Player TUI 📖
+# Quran Player TUI
 
 ![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
 ![Python](https://img.shields.io/badge/Python-3.8%2B-green.svg)
 ![Arch Linux](https://img.shields.io/badge/Arch%20Linux-Supported-blueviolet.svg)
 ![License](https://img.shields.io/badge/license-MIT-orange.svg)
-![WM](https://img.shields.io/badge/i3%20%2F%20Hyprland-Compatible-brightgreen.svg)
 
-A minimal, fast, and elegant terminal TUI player designed exclusively for listening to local Quran recitations in random/shuffled order. Works natively on **Arch Linux**, **i3wm**, **Hyprland**, and all desktop application launchers (Rofi, Wofi, Dmenu).
+A small vibe-coded terminal player to listen to local Quran recitations in random order. No albums, no libraries, no lyrics, no bloat. Point it to your folder once and it starts playing immediately.
 
----
+## Table of Contents
 
-## 📸 Main Preview
+- [Features](#features)
+- [Installation](#installation)
+- [Usage & Keybindings](#usage--keybindings)
+- [Window Manager Bindings](#window-manager-bindings)
+- [License](#license)
 
-![Quran Player TUI Screenshot](screenshots/screenshot.png)
+## Features
 
----
+- Prompts for recitations folder path once and saves it in ~/.config/quran_player/config.json
+- Randomly shuffles all tracks automatically on launch
+- Fast TUI with progress bar, duration, and track count
+- Press Tab or v to toggle between split view and focused full view
+- Keyboard navigation (j/k or arrow keys to browse queue, Enter to jump to track)
 
-## 📋 Table of Contents
+## Installation
 
-- [📸 Main Preview](#-main-preview)
-- [✨ Features](#-features)
-- [🛠️ Tech Stack](#️-tech-stack)
-- [🚀 Getting Started](#-getting-started)
-  - [Prerequisites](#prerequisites)
-  - [Quick Installation (Arch / Linux)](#quick-installation-arch--linux)
-  - [AUR / PKGBUILD Installation](#aur--pkgbuild-installation)
-- [📦 Window Manager Integration (i3 / Hyprland)](#-window-manager-integration-i3--hyprland)
-- [🎹 Keybindings & Controls](#-keybindings--controls)
-- [📄 License](#-license)
-- [🙏 Acknowledgments](#-acknowledgments)
-
----
-
-## 📸 Screenshots Section
-
-| Mode 0: Split View | Mode 1: Expanded Now Playing |
-| :---: | :---: |
-| Dual-panel view with track queue and status sidebar | Full-width centered view for minimal focus |
-
----
-
-## ✨ Features
-
-- 🕋 **Zero Bloat**: No lyrics, no online track streaming, no albums, no unnecessary metadata. Just clean local Quran recitation playback.
-- 🔀 **Instant Random Shuffle**: Automatically scans your recitations folder and starts playing shuffled tracks instantly upon launch.
-- ⚡ **First-Run Memory**: Asks for your recitations folder path once and remembers it automatically in `~/.config/quran_player/config.json`.
-- 🖥️ **Dual View Layouts**: Toggle seamlessly (`Tab` / `v`) between **Split View** and **Expanded Centered View**.
-- 🎯 **Centered Typography & UI**: Clean horizontal and vertical title centering with custom progress bar meter.
-- ⌨️ **Vim & Arrow Key Navigation**: Navigate your queue list with `j`/`k` or `↑`/`↓` and press `Enter` to jump to any track.
-- 🚀 **App Launcher Integration**: Ships with a system `.desktop` file for instant launching via **Rofi**, **Wofi**, **dmenu**, or terminal command `quran-player`.
-
----
-
-## 🛠️ Tech Stack
-
-- **Core**: Python 3 (`curses` module for TUI)
-- **Audio Engine**: `mpv` (IPC JSON Socket control)
-- **Target OS**: Arch Linux / Hyprland / i3 / Linux Desktop
-- **Packaging**: Standard Shell Installer (`install.sh`), Desktop File (`quran-player.desktop`), and Arch `PKGBUILD`.
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-On Arch Linux, ensure `python` and `mpv` are installed:
+Requires python 3 and mpv installed on Arch Linux:
 
 ```bash
-sudo pacman -S --needed python mpv git
+sudo pacman -S python mpv git
 ```
 
-### Quick Installation (Arch / Linux)
-
-Run the 1-line installer:
+Install using the installer script:
 
 ```bash
-git clone https://github.com/mouad/quran-player.git
+git clone https://github.com/yourusername/quran-player.git
 cd quran-player
 chmod +x install.sh
 ./install.sh
 ```
 
-Now you can open terminal anywhere and type:
-
-```bash
-quran-player
-```
-
-### AUR / PKGBUILD Installation
-
-On Arch Linux, you can also build directly using `makepkg`:
+Or build on Arch Linux with makepkg:
 
 ```bash
 makepkg -si
 ```
 
----
+## Usage & Keybindings
 
-## 📦 Window Manager Integration (i3 / Hyprland)
+Run in terminal:
 
-### i3 Window Manager (`~/.config/i3/config`)
+```bash
+quran-player
+```
 
-Add a keybinding to open the player in a float/terminal window:
+Or open via rofi, wofi, or application launcher.
 
+| Key | Action |
+| --- | --- |
+| q / Esc | Quit |
+| Tab / v | Toggle view mode |
+| Space | Pause / Resume |
+| Right / l / n | Next track |
+| Left / h / p | Previous track |
+| j / Down | Move down queue |
+| k / Up | Move up queue |
+| Enter | Play selected track |
+| r | Reshuffle queue |
+
+## Window Manager Bindings
+
+i3 (~/.config/i3/config):
 ```i3
 bindsym $mod+Shift+q exec --no-startup-id i3-sensible-terminal -e quran-player
 ```
 
-### Hyprland (`~/.config/hypr/hyprland.conf`)
-
-Add a keybinding to launch in your favorite terminal (e.g. Kitty, Alacritty, Foot):
-
+Hyprland (~/.config/hypr/hyprland.conf):
 ```hyprland
 bind = $mainMod SHIFT, Q, exec, kitty -e quran-player
 ```
 
----
+## License
 
-## 🎹 Keybindings & Controls
-
-| Keybinding | Action |
-| :--- | :--- |
-| `q` / `Esc` | Quit player |
-| `Tab` / `v` | Toggle View Mode (Split View vs Expanded View) |
-| `Space` | Pause / Resume track |
-| `→` / `l` / `n` | Next recitation track |
-| `←` / `h` / `p` | Previous recitation track |
-| `j` / `↓` | Move selection down in track queue |
-| `k` / `↑` | Move selection up in track queue |
-| `Enter` | Jump & play highlighted recitation track |
-| `r` | Reshuffle track queue |
-
----
-
-## 📄 License
-
-This project is released under the [MIT License](LICENSE).
-
----
-
-## 🙏 Acknowledgments
-
-- Built with gratitude for listening to Quran recitations cleanly on Arch Linux.
-- Inspired by minimal terminal UI tools (`torrent-tui`, `kew`).
-- Powered by `mpv` audio engine.
+MIT
