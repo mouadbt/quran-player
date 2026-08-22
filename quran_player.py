@@ -2,9 +2,8 @@
 """
 Minimal Terminal Quran Recitations Player (TUI)
 Enhanced UI inspired by torrent-tui & kew aesthetics:
-- Dual-panel box layout with sidebar, now playing card, and scrollable track queue
-- Layout Toggle [Tab / v]: Mode 0 (Split View) vs Mode 1 (Kew Mode: Queue in Sidebar, Expanded Now Playing with ASCII Art)
-- ASCII Album Cover Art rendering via chafa (with fallback Quran Calligraphy badge)
+- Dual-panel box layout with sidebar, centered title card, and scrollable track queue
+- Layout Toggle [Tab / v]: Mode 0 (Split View) vs Mode 1 (Expanded View: Queue in Sidebar, Centered Now Playing)
 - Full vim/arrow key navigation (j/k/up/down, Enter to jump, Space to pause)
 """
 
@@ -140,56 +139,6 @@ def format_time(seconds):
         return f"{h:02d}:{m:02d}:{s:02d}"
     return f"{m:02d}:{s:02d}"
 
-def get_ascii_art(track_path, max_w=30, max_h=8):
-    max_w = max(15, min(max_w, 40))
-    max_h = max(5, min(max_h, 10))
-
-    cover_file = "/tmp/quran_cover.jpg"
-    if os.path.exists(cover_file):
-        try:
-            os.remove(cover_file)
-        except OSError:
-            pass
-
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(track_path), "-an", "-vcodec", "copy", cover_file],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1
-        )
-    except Exception:
-        pass
-
-    if not os.path.exists(cover_file) or os.path.getsize(cover_file) == 0:
-        folder = track_path.parent
-        for fname in ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "art.jpg"]:
-            img_p = folder / fname
-            if img_p.exists():
-                cover_file = str(img_p)
-                break
-
-    if os.path.exists(cover_file) and os.path.getsize(cover_file) > 0:
-        try:
-            res = subprocess.run(
-                ["chafa", f"--size={max_w}x{max_h}", "--symbols=ascii", cover_file],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=1
-            )
-            if res.stdout.strip():
-                return res.stdout.splitlines()
-        except Exception:
-            pass
-
-    fallback_art = [
-        "           ╭───────────────╮           ",
-        "           │   ﷽   │           ",
-        "         ┌─┴───────────────┴─┐         ",
-        "       ┌─┘                   └─┐       ",
-        "      ┌┘     📖 QURAN KARIM    └┐      ",
-        "      │    ─────────────────    │      ",
-        "      └─┐                     ┌─┘      ",
-        "        └─────────────────────┘        "
-    ]
-    return fallback_art
-
 def draw_box(stdscr, y, x, height, width, title="", attr=0):
     if height < 2 or width < 2:
         return
@@ -286,15 +235,13 @@ def run_tui(stdscr, tracks, folder_path):
     current_idx = 0
     selected_idx = 0
     scroll_offset = 0
-    layout_mode = 0  # 0: Split View, 1: Kew Mode (Queue in Sidebar, Big Now Playing with ASCII Art)
+    layout_mode = 0  # 0: Split View, 1: Expanded View (Queue in Sidebar, Big Centered Now Playing)
 
     mpv = MPVController()
     mpv.start(tracks[current_idx])
 
     paused = False
     last_h, last_w = -1, -1
-    current_art = None
-    last_art_track = None
 
     while True:
         h, w = stdscr.getmaxyx()
@@ -312,11 +259,6 @@ def run_tui(stdscr, tracks, folder_path):
         if (h, w) != (last_h, last_w):
             stdscr.erase()
             last_h, last_w = h, w
-
-        # Reload ASCII artwork when track changes
-        if last_art_track != tracks[current_idx]:
-            last_art_track = tracks[current_idx]
-            current_art = get_ascii_art(tracks[current_idx], max_w=min(36, w // 2), max_h=min(8, h // 3))
 
         ch = stdscr.getch()
         if ch in (ord('q'), ord('Q'), 27):  # 'q' or ESC -> Quit
@@ -411,12 +353,18 @@ def run_tui(stdscr, tracks, folder_path):
             track_counter = f"Track {current_idx + 1} of {len(tracks)}"
             safe_addstr(stdscr, 1, sidebar_w + right_w - len(track_counter) - 3, track_counter, c_magenta)
 
+            # Centered Title in Card
             title_max_w = right_w - 6
             disp_title = title_stem if len(title_stem) <= title_max_w else title_stem[:title_max_w - 3] + "..."
-            safe_addstr(stdscr, 3, sidebar_w + 3, disp_title, curses.A_BOLD | (c_green if not paused else c_yellow))
+            title_x = sidebar_w + max(3, (right_w - len(disp_title)) // 2)
+            safe_addstr(stdscr, 3, title_x, disp_title, curses.A_BOLD | (c_green if not paused else c_yellow))
+
             safe_addstr(stdscr, 4, sidebar_w + 3, "─" * (right_w - 6), c_blue)
 
-            safe_addstr(stdscr, 6, sidebar_w + 3, f"{pos_str} / {dur_str}", c_cyan)
+            # Centered Time Metric
+            time_text = f"{pos_str} / {dur_str}"
+            time_x = sidebar_w + max(3, (right_w - len(time_text)) // 2)
+            safe_addstr(stdscr, 6, time_x, time_text, c_cyan)
 
             # Progress Bar
             bar_start_x = sidebar_w + 3
@@ -442,7 +390,7 @@ def run_tui(stdscr, tracks, folder_path):
 
         else:
             # =========================================================
-            # MODE 1: Kew Mode (Queue in Sidebar, Big Now Playing + ASCII Art)
+            # MODE 1: Expanded View (Queue in Sidebar, Centered Now Playing)
             # =========================================================
             # 1. Left Sidebar (Houses Recitation Queue)
             draw_box(stdscr, 0, 0, h - 1, sidebar_w, title=f" Queue ({len(tracks)}) ", attr=c_blue)
@@ -457,23 +405,25 @@ def run_tui(stdscr, tracks, folder_path):
             track_counter = f"Track {current_idx + 1} of {len(tracks)}"
             safe_addstr(stdscr, 1, sidebar_w + right_w - len(track_counter) - 3, track_counter, c_magenta)
 
+            # Vertically & Horizontally Centered Title in Big Card
+            center_y = right_h // 2
             title_max_w = right_w - 6
             disp_title = title_stem if len(title_stem) <= title_max_w else title_stem[:title_max_w - 3] + "..."
-            safe_addstr(stdscr, 3, sidebar_w + 3, disp_title, curses.A_BOLD | (c_green if not paused else c_yellow))
-            safe_addstr(stdscr, 4, sidebar_w + 3, "─" * (right_w - 6), c_blue)
+            title_x = sidebar_w + max(3, (right_w - len(disp_title)) // 2)
 
-            # ASCII Art Display Box in Center
-            if current_art:
-                art_y = 5
-                for idx, line in enumerate(current_art):
-                    if art_y + idx < right_h - 4:
-                        art_x = sidebar_w + max(2, (right_w - len(line)) // 2)
-                        safe_addstr(stdscr, art_y + idx, art_x, line, c_cyan)
+            safe_addstr(stdscr, center_y - 2, title_x, disp_title, curses.A_BOLD | (c_green if not paused else c_yellow))
 
-            # Bottom Progress & Time Metrics in Card
-            p_y = right_h - 3
-            safe_addstr(stdscr, p_y - 1, sidebar_w + 3, f"{pos_str} / {dur_str}", c_cyan)
+            # Decorative Centered Separator Line
+            sep_w = min(right_w - 10, max(30, len(disp_title) + 10))
+            sep_x = sidebar_w + max(3, (right_w - sep_w) // 2)
+            safe_addstr(stdscr, center_y - 1, sep_x, "─" * sep_w, c_blue)
 
+            # Centered Time Metric
+            time_text = f"{pos_str} / {dur_str}"
+            time_x = sidebar_w + max(3, (right_w - len(time_text)) // 2)
+            safe_addstr(stdscr, center_y + 1, time_x, time_text, c_cyan)
+
+            # Centered Progress Bar
             bar_start_x = sidebar_w + 3
             bar_avail_w = right_w - 6
             if bar_avail_w > 10 and dur_sec > 0:
@@ -487,8 +437,8 @@ def run_tui(stdscr, tracks, folder_path):
                         if 0 <= start_p + k < bar_avail_w:
                             bar_chars[start_p + k] = char
                 bar_rendered = "".join(bar_chars)
-                safe_addstr(stdscr, p_y, bar_start_x, bar_rendered[:filled_len], c_green | curses.A_BOLD)
-                safe_addstr(stdscr, p_y, bar_start_x + filled_len, bar_rendered[filled_len:], c_blue)
+                safe_addstr(stdscr, center_y + 2, bar_start_x, bar_rendered[:filled_len], c_green | curses.A_BOLD)
+                safe_addstr(stdscr, center_y + 2, bar_start_x + filled_len, bar_rendered[filled_len:], c_blue)
 
         # -------------------------------------------------------------
         # Footer Bar
