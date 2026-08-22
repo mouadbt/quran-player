@@ -1,10 +1,10 @@
-# Maintainer: Mouad <mouad@example.com>
+# Maintainer: Mouad <mouadbt@users.noreply.github.com>
 pkgname=quran-player-git
 pkgver=1.0.0
 pkgrel=1
 pkgdesc="Minimal aesthetic terminal TUI player for Quran recitations (Arch Linux / i3 / Hyprland)"
 arch=('any')
-url="https://github.com/mouad/quran-player"
+url="https://github.com/mouadbt/quran-player"
 license=('MIT')
 depends=('python' 'mpv')
 makedepends=('git')

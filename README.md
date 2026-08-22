@@ -34,11 +34,13 @@ sudo pacman -S python mpv git
 Install using the installer script:
 
 ```bash
-git clone https://github.com/yourusername/quran-player.git
+git clone https://github.com/mouadbt/quran-player.git
 cd quran-player
 chmod +x install.sh
 ./install.sh
 ```
+
+> **Note:** `~/.local/bin` must be in your `$PATH` (it usually is on Arch — log out and back in if `quran-player` is not found).
 
 Or build on Arch Linux with makepkg:
 
