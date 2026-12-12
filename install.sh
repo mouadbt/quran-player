@@ -1,50 +1,26 @@
-#!/usr/bin/env bash
-set -e
+#!/bin/sh
+# Installs into ~/.local, or into $PREFIX (and $DESTDIR, for packages).
+set -eu
+cd "$(dirname "$0")"
 
-echo "=================================================="
-echo "    🕋 Installing Quran Recitations TUI Player    "
-echo "=================================================="
+prefix=${PREFIX:-$HOME/.local}
+dest=${DESTDIR:-}$prefix
+lib=$prefix/lib/quran-player
 
-# Check and install mpv on Arch Linux if pacman is available
-if command -v pacman &> /dev/null; then
-    if ! command -v mpv &> /dev/null; then
-        echo "📦 Installing mpv dependency via pacman..."
-        sudo pacman -S --needed --noconfirm mpv
-    fi
-fi
+install -Dm644 -t "$dest/lib/quran-player/quran_player" quran_player/*.py
+install -Dm644 -t "$dest/share/applications" quran-player.desktop
+mkdir -p "$dest/bin"
+cat > "$dest/bin/quran-player" <<END
+#!/usr/bin/env python3
+import sys
 
-BIN_DIR="$HOME/.local/bin"
-DESKTOP_DIR="$HOME/.local/share/applications"
+sys.path.insert(0, "$lib")
+from quran_player.__main__ import main
 
-mkdir -p "$BIN_DIR"
-mkdir -p "$DESKTOP_DIR"
+main()
+END
+chmod 755 "$dest/bin/quran-player"
 
-# Copy executable script
-cp quran_player.py "$BIN_DIR/quran-player"
-chmod +x "$BIN_DIR/quran-player"
-
-# Copy desktop launcher
-cp quran-player.desktop "$DESKTOP_DIR/quran-player.desktop"
-
-# System-wide install option if run with sudo
-if [ "$EUID" -eq 0 ]; then
-    cp quran_player.py /usr/local/bin/quran-player
-    chmod +x /usr/local/bin/quran-player
-    cp quran-player.desktop /usr/share/applications/quran-player.desktop
-    echo "✓ Installed system-wide to /usr/local/bin/quran-player"
-fi
-
-echo ""
-echo "✓ Installed executable: $BIN_DIR/quran-player"
-echo "✓ Installed desktop launcher: $DESKTOP_DIR/quran-player.desktop"
-echo ""
-echo "🎉 Installation Complete!"
-echo ""
-echo "💡 Usage:"
-echo "   1. Terminal command:       quran-player"
-echo "   2. Application launcher:   Rofi / Wofi / Dmenu / App Menu"
-echo "   3. i3 Window Manager config (~/.config/i3/config):"
-echo "      bindsym \$mod+Shift+q exec --no-startup-id i3-sensible-terminal -e quran-player"
-echo "   4. Hyprland config (~/.config/hypr/hyprland.conf):"
-echo "      bind = \$mainMod SHIFT, Q, exec, kitty -e quran-player"
-echo ""
+echo "Installed $prefix/bin/quran-player"
+command -v mpv > /dev/null || echo "Still needed: sudo pacman -S mpv"
+command -v cava > /dev/null || echo "Optional, for the live bars: sudo pacman -S cava"

@@ -1,85 +1,87 @@
-# Quran Player TUI
+# Quran Player
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
-![Python](https://img.shields.io/badge/Python-3.8%2B-green.svg)
-![Arch Linux](https://img.shields.io/badge/Arch%20Linux-Supported-blueviolet.svg)
-![License](https://img.shields.io/badge/license-MIT-orange.svg)
+A terminal player for your own Quran recordings. Pick your folders once, then search, sort and play. It uses the colours of your terminal theme and follows them when they change (pywal included).
 
-A small vibe-coded terminal player to listen to local Quran recitations in random order. No albums, no libraries, no lyrics, no bloat. Point it to your folder once and it starts playing immediately.
-
-## Table of Contents
-
-- [Features](#features)
-- [Installation](#installation)
-- [Usage & Keybindings](#usage--keybindings)
-- [Window Manager Bindings](#window-manager-bindings)
-- [License](#license)
-
-## Features
-
-- Prompts for recitations folder path once and saves it in ~/.config/quran_player/config.json
-- Randomly shuffles all tracks automatically on launch
-- Fast TUI with progress bar, duration, and track count
-- Press Tab or v to toggle between split view and focused full view
-- Keyboard navigation (j/k or arrow keys to browse queue, Enter to jump to track)
-
-## Installation
-
-Requires python 3 and mpv installed on Arch Linux:
-
-```bash
-sudo pacman -S python mpv git
+```
+┌ Queue 18/114 ───────────── « ┐ ┌ Now Playing ───────────── cover ─ bars ─ off ┐
+│   017 Al-Isra          28:14 │ │                                              │
+│ ▶ 018 Al-Kahf          31:20 │ │                018_al-kahf.mp3               │
+│   019 Maryam           17:42 │ │   ━━━━━━━━━━━━━━━━╺━━━━━━━━━━━━━━━━━━━━━━━   │
+│   020 Ta-Ha            24:05 │ │   12:32                     -18:48 / 31:20   │
+│   021 Al-Anbiya        22:31 │ │           |◀    «     ||     »    ▶|         │
+└──────────────────────────────┘ └──────────────────────────────────────────────┘
 ```
 
-Install using the installer script:
+## Install
 
 ```bash
+sudo pacman -S python mpv
 git clone https://github.com/mouadbt/quran-player.git
 cd quran-player
-chmod +x install.sh
 ./install.sh
 ```
 
-> **Note:** `~/.local/bin` must be in your `$PATH` (it usually is on Arch — log out and back in if `quran-player` is not found).
+This installs into `~/.local`. To build an Arch package instead, run `makepkg -si`.
 
-Or build on Arch Linux with makepkg:
+Optional: `cava` for the live bars, `mpv-mpris` for media keys.
 
-```bash
-makepkg -si
-```
+Start it with `quran-player`, or from rofi or any app launcher.
 
-## Usage & Keybindings
+## Keys
 
-Run in terminal:
-
-```bash
-quran-player
-```
-
-Or open via rofi, wofi, or application launcher.
+The mouse works too.
 
 | Key | Action |
 | --- | --- |
-| q / Esc | Quit |
-| Tab / v | Toggle view mode |
-| Space | Pause / Resume |
-| Right / l / n | Next track |
-| Left / h / p | Previous track |
-| j / Down | Move down queue |
-| k / Up | Move up queue |
-| Enter | Play selected track |
-| r | Reshuffle queue |
+| `1` `2` | Now Playing, Library |
+| `space` | Play or pause |
+| `←` `→` | Back or forward 10 seconds |
+| `n` `p` | Next or previous |
+| `j` `k` | Move in the list |
+| `enter` | Play the selected file |
+| `s` | Shuffle on or off |
+| `r` | Repeat: off, all, one |
+| `f` | Change folders |
+| `q` | Quit |
 
-## Window Manager Bindings
+| Library | Action |
+| --- | --- |
+| `/` | Search (`enter` plays the match, `esc` clears) |
+| `o` | Sort by date, name or length |
 
-i3 (~/.config/i3/config):
-```i3
+| Now Playing | Action |
+| --- | --- |
+| `↑` `↓` | Volume |
+| `v` | View: cover, bars, off |
+| `tab` | Show or hide the queue |
+
+## Good to know
+
+- Your recordings are only read, never changed.
+- The queue is the whole library in its current sort order.
+- `018_al-kahf.mp3` shows as "018 Al-Kahf". A file named just `018.mp3` gets its surah name.
+- The bars show everything your speakers play, not only this app.
+- Settings are in `~/.config/quran_player/config.json`, cached lengths in `~/.cache/quran_player/`.
+
+## Window manager
+
+i3:
+
+```
 bindsym $mod+Shift+q exec --no-startup-id i3-sensible-terminal -e quran-player
 ```
 
-Hyprland (~/.config/hypr/hyprland.conf):
-```hyprland
+Hyprland:
+
+```
 bind = $mainMod SHIFT, Q, exec, kitty -e quran-player
+```
+
+## Development
+
+```bash
+python3 -m quran_player
+python3 -m unittest
 ```
 
 ## License

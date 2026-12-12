@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=Quran Player
-GenericName=Quran Recitations Terminal Player
-Comment=Minimal aesthetic TUI player for Quran recitations in terminal
+GenericName=Quran Player
+Comment=Play your own Quran recordings in the terminal
 Exec=quran-player
 Icon=audio-x-generic
 Terminal=true
-Categories=AudioVideo;Audio;Player;Utility;
-Keywords=quran;recitation;player;tui;terminal;audio;mpv;
+Categories=AudioVideo;Audio;Player;
+Keywords=quran;tilawa;recitation;audio;terminal;
