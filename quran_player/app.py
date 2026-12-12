@@ -3,11 +3,11 @@
 import os
 import random
 
-from . import config, library
+from . import config, covers, library
 from .library import arrange
+from .task import Task
 
 SEEK = 10  # seconds
-VOLUME = 5  # percent
 
 
 def move_to(value, size):
@@ -22,10 +22,10 @@ class App:
         self.background = background
         self.running = True
         self.screen = "library"
+        self.tasks = []  # running work the user has to wait for
 
         self.tracks = []
         self.lengths = config.read_json(config.lengths_file())
-        self.scanning = 0
         self.missing = []  # folders that could not be opened
 
         # Library: the filtered list, the cursor in it, the first visible row.
@@ -42,6 +42,10 @@ class App:
         self.queue_visible = True  # set while drawing: narrow windows have no room
         self.levels = []
         self.bars_note = ""
+        self.images = False  # whether the terminal can show pictures
+        self.cell = 0.5  # width of a character divided by its height
+        self.cover = None
+        self.cover_loading = False
 
         self.page = 10  # rows of the visible list, set while drawing
 
@@ -57,41 +61,58 @@ class App:
         else:
             self.open_setup()
 
+    # -------------------------------------------------------------------- busy
+
+    @property
+    def busy(self):
+        """The Task everything has to wait for, if any."""
+        return self.tasks[0] if self.tasks else self.player.loading
+
+    def run(self, label, work, done):
+        """Run work(task) in the background; the app is blocked until done(result)."""
+        task = Task(label)
+        self.tasks.append(task)
+
+        def finish(result):
+            self.tasks.remove(task)
+            done(result)
+
+        self.background(lambda: work(task), finish)
+
     # ----------------------------------------------------------------- library
 
     def scan(self):
-        folders = list(self.cfg["folders"])
-        self.scanning += 1
+        folders = self.cfg["folders"]
 
-        def work():
-            missing = [f for f in folders if not os.path.isdir(os.path.expanduser(f))]
-            return folders, library.scan(folders), missing
+        def work(_):
+            return library.scan(folders), [f for f in folders if not os.path.isdir(os.path.expanduser(f))]
 
-        self.background(work, self.scanned)
+        self.run("Scanning your folders", work, self.scanned)
 
     def scanned(self, result):
-        folders, tracks, missing = result
-        self.scanning -= 1
-        if folders != self.cfg["folders"]:
-            return  # the folders changed meanwhile, a newer scan is coming
-        self.tracks, self.missing = tracks, missing
+        self.tracks, self.missing = result
         self.refresh()
-        stopped = lambda: not self.running or self.tracks is not tracks
-        changed = lambda: self.background(None, self.length_found)
-        self.background(lambda: library.measure(tracks, self.lengths, changed, stopped), self.save_lengths)
+        self.run(
+            "Reading file lengths",
+            lambda task: library.measure(self.tracks, self.lengths, task, lambda: not self.running),
+            self.measured,
+        )
 
-    def length_found(self, _):
-        if self.cfg["sort"] == "length":
-            self.refresh()
+    def measured(self, _):
+        self.refresh()
+        self.save_lengths()
 
-    def save_lengths(self, _=None):
+    def save_lengths(self):
         if self.lengths:
             config.write_json(config.lengths_file(), dict(self.lengths))
 
+    def arranged(self):
+        return arrange(self.tracks, self.cfg["sort"], self.cfg["descending"])
+
     def refresh(self, keep=True):
-        """Apply sort and search. The cursor stays on its track when it can."""
+        """Apply sort and search. The cursor stays on its track, or goes to the top."""
         before = self.shown[self.sel] if keep and self.sel < len(self.shown) else None
-        self.shown = library.search(arrange(self.tracks, self.cfg["sort"]), self.query)
+        self.shown = library.search(self.arranged(), self.query)
         self.sel = next((i for i, t in enumerate(self.shown) if before and t.path == before.path), 0)
 
     def set_query(self, text):
@@ -100,8 +121,17 @@ class App:
         self.refresh(keep=not text)
 
     def set_sort(self, sort):
+        """A new sort starts in its usual direction, the same one again turns around."""
+        if sort == self.cfg["sort"]:
+            self.reverse_sort()
+            return
         self.cfg["sort"] = sort
-        self.refresh()
+        self.cfg["descending"] = config.DESCENDING[sort]
+        self.refresh(keep=False)
+
+    def reverse_sort(self):
+        self.cfg["descending"] = not self.cfg["descending"]
+        self.refresh(keep=False)
 
     def play_selected(self):
         if self.shown:
@@ -115,7 +145,7 @@ class App:
 
     def _line_up(self, track):
         """Queue the whole library around one track."""
-        tracks = arrange(self.tracks, self.cfg["sort"])
+        tracks = self.arranged()
         if self.cfg["shuffle"]:
             rest = [t for t in tracks if t.path != track.path]
             random.shuffle(rest)
@@ -140,8 +170,6 @@ class App:
             self.queue_sel = self.pos  # the cursor follows along unless it was moved away
         if state["duration"] and not self.now.length:
             self.now.length = state["duration"]
-        if state["volume"] is not None:
-            self.cfg["volume"] = round(state["volume"])
 
     def toggle_pause(self):
         if self.now:
@@ -165,10 +193,6 @@ class App:
     def previous(self):
         self.player.send("playlist-prev")
 
-    def change_volume(self, step):
-        self.cfg["volume"] = max(0, min(100, self.cfg["volume"] + step))
-        self.player.send("set_property", "volume", self.cfg["volume"])
-
     def toggle_shuffle(self):
         self.cfg["shuffle"] = not self.cfg["shuffle"]
         if self.now:
@@ -190,41 +214,56 @@ class App:
     def toggle_queue(self):
         self.cfg["queue"] = not self.cfg["queue"]
 
+    def load_cover(self):
+        """Fetch the picture of the playing file when it is about to be shown.
+        The previous one stays until then, which takes a tenth of a second."""
+        wanted = self.images and self.screen == "playing" and self.cfg["view"] == "cover" and self.now
+        if not wanted or self.cover_loading or (self.cover and self.cover.path == self.now.path):
+            return
+        path = self.now.path
+        self.cover_loading = True
+        self.background(lambda: covers.read(path), self.cover_loaded)
+
+    def cover_loaded(self, cover):
+        self.cover_loading = False
+        self.cover = cover
+
     # ------------------------------------------------------------ first launch
 
     def open_setup(self):
         self.screen = "setup"
-        self.folders = []
         self.folder_sel = 0
         self.path = self.note = ""
-        for folder in self.cfg["folders"]:
-            self._list_folder(folder)
+        saved = self.cfg["folders"]
+        self.folders = [[folder, ""] for folder in saved]
+        if saved:
+            self.run("Counting files", lambda _: [[f, count_files(f)] for f in saved], self._list_folders)
 
-    def _list_folder(self, path):
-        entry = [path, "scanning…"]
-        self.folders.append(entry)
-
-        def work():
-            if not os.path.isdir(os.path.expanduser(path)):
-                return "not found"
-            files = library.count(path)
-            return f"{files} file{'' if files == 1 else 's'}"
-
-        self.background(work, lambda info: entry.__setitem__(1, info))
+    def _list_folders(self, folders):
+        self.folders = folders
 
     def add_folder(self):
         path = self.path.strip().strip("'\"")
-        full = os.path.abspath(os.path.expanduser(path))
         if not path:
             return
-        if not os.path.isdir(full):
-            self.note = "Not a folder."
-        elif any(os.path.realpath(os.path.expanduser(f)) == os.path.realpath(full) for f, _ in self.folders):
-            self.note = "Already added."
-        else:
-            self._list_folder(path.rstrip("/") if path.startswith("~/") else full)
-            self.folder_sel = len(self.folders) - 1
-            self.path = self.note = ""
+        full = os.path.abspath(os.path.expanduser(path))
+        listed = [f for f, _ in self.folders]
+
+        def work(_):
+            if not os.path.isdir(full):
+                return "Not a folder.", ""
+            if os.path.realpath(full) in [os.path.realpath(os.path.expanduser(f)) for f in listed]:
+                return "Already added.", ""
+            return "", count_files(full)
+
+        def done(result):
+            self.note, files = result
+            if not self.note:
+                self.folders.append([path.rstrip("/") if path.startswith("~/") else full, files])
+                self.folder_sel = len(self.folders) - 1
+                self.path = ""
+
+        self.run("Counting files", work, done)
 
     def remove_folder(self, index):
         if index < len(self.folders):
@@ -239,18 +278,24 @@ class App:
             if self.path in ("", "~"):
                 self.path = "~/"
             return
-        try:
-            names = sorted(
-                e.name for e in os.scandir(os.path.expanduser(head + "/"))
-                if e.name.startswith(start) and e.is_dir() and (start or not e.name.startswith("."))
-            )
-        except OSError:
-            names = []
-        if not names:
-            self.note = "No such folder."
-            return
-        self.path = f"{head}/{os.path.commonprefix(names)}" + ("/" if len(names) == 1 else "")
-        self.note = "" if len(names) == 1 else "  ".join(names)
+
+        def work(_):
+            try:
+                return sorted(
+                    e.name for e in os.scandir(os.path.expanduser(head + "/"))
+                    if e.name.startswith(start) and e.is_dir() and (start or not e.name.startswith("."))
+                )
+            except OSError:
+                return []
+
+        def done(names):
+            if not names:
+                self.note = "No such folder."
+                return
+            self.path = f"{head}/{os.path.commonprefix(names)}" + ("/" if len(names) == 1 else "")
+            self.note = "" if len(names) == 1 else "  ".join(names)
+
+        self.run("Looking for folders", work, done)
 
     def finish_setup(self):
         if not self.folders:
@@ -268,7 +313,7 @@ class App:
             return self._setup_key(key)
         if self.typing:
             return self._search_key(key)
-        if len(key) == 1 and key != "G":
+        if len(key) == 1 and key not in "GO":
             key = key.lower()
         actions = {
             "q": self.quit,
@@ -283,7 +328,9 @@ class App:
             "r": self.next_repeat,
             "s": self.toggle_shuffle,
             "j": lambda: self.move(1),
+            "down": lambda: self.move(1),
             "k": lambda: self.move(-1),
+            "up": lambda: self.move(-1),
             "pgdn": lambda: self.move(self.page),
             "pgup": lambda: self.move(-self.page),
             "g": lambda: self.move(-(10**9)),
@@ -295,8 +342,7 @@ class App:
             actions |= {
                 "/": self.start_search,
                 "o": lambda: self.set_sort(self.cycle("sort")),
-                "up": lambda: self.move(-1),
-                "down": lambda: self.move(1),
+                "O": self.reverse_sort,
                 "enter": self.play_selected,
                 "esc": lambda: self.set_query(""),
             }
@@ -304,8 +350,6 @@ class App:
             actions |= {
                 "v": lambda: self.set_view(self.cycle("view")),
                 "tab": self.toggle_queue,
-                "up": lambda: self.change_volume(VOLUME),
-                "down": lambda: self.change_volume(-VOLUME),
                 "enter": lambda: self.play_queued(self.queue_sel),
             }
         if key in actions:
@@ -378,6 +422,13 @@ class App:
             text = edit(self.path, key)
             if text != self.path:
                 self.path, self.note = text, ""
+
+
+def count_files(folder):
+    if not os.path.isdir(os.path.expanduser(folder)):
+        return "not found"
+    files = library.count(folder)
+    return f"{files} file{'' if files == 1 else 's'}"
 
 
 def edit(text, key):

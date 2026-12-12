@@ -2,10 +2,12 @@
 
 from functools import lru_cache
 
+from .config import CHOICES, DESCENDING
 from .term import Canvas, clip, text_width
 
 MIN_WIDTH, MIN_HEIGHT = 60, 16
 BARS = 22
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 STAR = [
     (128, 10), (154.8, 63.3), (211.4, 44.6), (192.7, 101.2), (246, 128), (192.7, 154.8), (211.4, 211.4),
@@ -23,7 +25,29 @@ def draw(app, w, h):
     c.put(1, 1, "─" * (w - 2), "line")
     c.put(1, h - 2, "─" * (w - 2), "line")
     {"setup": setup, "library": library, "playing": playing}[app.screen](app, c)
+    if app.busy and app.busy.visible:
+        waiting(app.busy, c)
     return c
+
+
+def waiting(task, c):
+    """Greys out the screen, takes away everything clickable and shows what is going on."""
+    for row in c.rows:
+        row[:] = [(ch, "line" if style == "line" else "muted") for ch, style in row]
+    c.spots.clear()
+    c.image = None
+    w, h = 52, 7 if task.total else 5
+    x, y = (c.w - w) // 2, (c.h - h) // 2
+    c.fill(x - 1, y, w + 2, h, "")
+    c.box(x, y, w, h, style="accent")
+    at = c.put(x + 3, y + 1, SPINNER[int(task.age * 10) % len(SPINNER)], "accent bold") + 1
+    c.put(at, y + 1, task.label, "bold")
+    if task.total:
+        done = len(task.finished)
+        count = f"{done} / {task.total}"
+        c.put(x + w - 3 - len(count), y + 1, count, "accent")
+        bar(c, x + 3, y + 3, w - 6, done / task.total)
+    c.put(x + 3, y + h - 2, "Please wait. Ctrl+C quits.", "muted")
 
 
 # --------------------------------------------------------------- shared pieces
@@ -78,11 +102,15 @@ def scroll(selected, top, rows, total):
 
 def progress(app, c, x, y, w):
     position, length = app.player.state["time-pos"], track_length(app)
-    done = round(w * min(1, (position or 0) / length)) if length else 0
+    bar(c, x, y, w, (position or 0) / length if length else 0)
+    c.click(x, y, w, 1, lambda column: app.seek_to(column / w))
+
+
+def bar(c, x, y, w, fraction):
+    done = round(w * min(1, fraction))
     c.put(x, y, "━" * done, "accent")
     if done < w:
         c.put(x + done, y, ("╺" if done else "━") + "━" * (w - done - 1), "line")
-    c.click(x, y, w, 1, lambda column: app.seek_to(column / w))
 
 
 def track_length(app):
@@ -117,18 +145,21 @@ def library(app, c):
     if mini:
         mini_player(app, c, c.h - 5)
     footer(c, [
-        ("/", "search"), ("o", "sort"), ("j/k", "move"), ("enter", "play"), ("space", "pause"),
-        ("s", "shuffle"), ("f", "folders"), ("1", "now playing"), ("q", "quit"),
+        ("/", "search"), ("o", "sort"), ("O", "reverse"), ("j/k", "move"), ("enter", "play"),
+        ("space", "pause"), ("s", "shuffle"), ("f", "folders"), ("1", "now playing"), ("q", "quit"),
     ])
 
 
 def search_row(app, c, y):
     sort, shuffle = app.cfg["sort"], app.cfg["shuffle"]
-    sorts = [(s, s == sort, lambda s=s: app.set_sort(s)) for s in ("date", "name", "length")]
+    sorts = []
+    for name in CHOICES["sort"]:
+        down = app.cfg["descending"] if name == sort else DESCENDING[name]
+        sorts.append((f"{name} {'↓' if down else '↑'}", name == sort, lambda name=name: app.set_sort(name)))
     mixer = ("shuffle: on" if shuffle else "shuffle: off", shuffle, app.toggle_shuffle)
-    next_sort = [(sort, True, lambda: app.set_sort(app.cycle("sort")))]
+    active = [button for button in sorts if button[1]]
     # The widest set of buttons that leaves room to type.
-    for buttons in ([*sorts, mixer], [*next_sort, mixer], next_sort):
+    for buttons in ([*sorts, mixer], [*active, mixer], active):
         width = 6 + sum(len(label) + 5 for label, _, _ in buttons)
         if c.w - 2 - width >= 28:
             break
@@ -168,8 +199,8 @@ def table(app, c, y, h):
 
 
 def empty_note(app):
-    if app.scanning:
-        return "Scanning your folders…"
+    if app.busy:
+        return ""
     if app.tracks:
         return "No surah matches. Clear the search."
     if app.missing:
@@ -210,7 +241,7 @@ def playing(app, c):
             c.put(2, y + 4, f"/{total}".center(5), "muted")
     panel(app, c, left + 2, y, c.w - left - 3, h)
     footer(c, [
-        ("space", "play/pause"), ("← →", "seek"), ("n/p", "next/prev"), ("↑ ↓", "volume"), ("j/k", "queue"),
+        ("space", "play/pause"), ("← →", "seek"), ("n/p", "next/prev"), ("j/k", "queue"), ("enter", "play"),
         ("tab", "hide queue" if app.cfg["queue"] else "show queue"), ("r", "repeat"), ("s", "shuffle"),
         ("v", "view"), ("2", "library"), ("q", "quit"),
     ])
@@ -254,7 +285,7 @@ def panel(app, c, x, y, w, h):
 
     below = 9  # rows under the picture, its gap included
     view = app.cfg["view"]
-    picture = min(16, h - 4 - below) if view != "off" else 0
+    picture = min(max(16, h * 2 // 5), h - 4 - below) if view != "off" else 0
     if picture < 6:
         picture = 0
     row = y + 1 + (h - 2 - picture - below + (0 if picture else 1)) // 2
@@ -289,22 +320,27 @@ def panel(app, c, x, y, w, h):
     row += 2
 
     cfg = app.cfg
-    level = round(cfg["volume"] / 10)
     options = (
         (f"repeat: {cfg['repeat']}", cfg["repeat"] != "off", app.next_repeat),
         (f"shuffle: {'on' if cfg['shuffle'] else 'off'}", cfg["shuffle"], app.toggle_shuffle),
     )
-    percent = f" {cfg['volume']}%"
-    at = middle(14 + len(percent) + sum(len(text) + 3 for text, _, _ in options))
-    at = c.put(at, row, "vol ", "muted")
-    at = c.put(at, row, "|" * level, "accent")
-    at = c.put(c.put(at, row, "|" * (10 - level), "line"), row, percent, "muted")
+    at = middle(sum(len(text) for text, _, _ in options) + 3)
     for text, on, action in options:
-        at = c.put(at + 3, row, text, "accent" if on else "muted", click=lambda _, action=action: action())
+        at = c.put(at, row, text, "accent" if on else "muted", click=lambda _, action=action: action()) + 3
 
 
 def cover(app, c, x, w, y, h):
+    """The picture of the file in its own shape, or the star when there is none."""
     size = h - 2
+    art = app.cover
+    if app.now and app.images and art and art.png:
+        shape = art.width / art.height / app.cell  # columns per row
+        rows = min(size, max(1, int((w - 8) / shape)))
+        columns = max(1, round(rows * shape))
+        left, top = x + (w - columns) // 2, y + 1 + (size - rows) // 2
+        c.box(left - 1, top - 1, columns + 2, rows + 2)
+        c.image = art, left, top, columns, rows
+        return
     left = x + (w - 2 * h) // 2 + 1
     c.box(left, y, 2 * size + 2, h)
     for i, line in enumerate(star(size)):

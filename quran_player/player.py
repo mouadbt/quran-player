@@ -7,6 +7,8 @@ import socket
 import subprocess
 import tempfile
 
+from .task import Task
+
 MPRIS = ("/etc/mpv/scripts/mpris.so", "/usr/lib/mpv-mpris/mpris.so")
 
 
@@ -14,13 +16,13 @@ class Player:
     """One mpv process that holds the whole queue, so it also handles next,
     repeat, unreadable files and (with mpv-mpris) the media keys."""
 
-    WATCHED = ("path", "pause", "duration", "volume", "time-pos")
+    WATCHED = ("path", "pause", "duration", "time-pos")
 
-    def __init__(self, volume, extra=()):
+    def __init__(self, extra=()):
         ours, theirs = socket.socketpair()
         command = [
             "mpv", "--no-config", "--no-terminal", "--idle=yes", "--no-video", "--ytdl=no", "--osc=no",
-            "--audio-client-name=quran-player", "--volume-max=100", f"--volume={volume}",
+            "--audio-client-name=quran-player",
             # mpv quits when this connection closes, so it can never outlive us.
             f"--input-ipc-client=fd://{theirs.fileno()}",
         ]
@@ -35,8 +37,8 @@ class Player:
         self.socket = ours
         self.buffer = b""
         self.state = dict.fromkeys(self.WATCHED)
-        self.state["volume"] = volume
         self.ready = False
+        self.loading = None  # a Task while mpv opens a file
         for number, name in enumerate(self.WATCHED, 1):
             self.send("observe_property", number, name)
 
@@ -78,8 +80,12 @@ class Player:
             if event.get("event") == "property-change":
                 self.state[event["name"]] = event.get("data")
                 changed |= event["name"] != "time-pos"
-            elif event.get("event") == "idle":
-                self.ready = True
+            elif event.get("event") == "start-file":
+                self.loading = Task("Opening the file")
+                changed = True
+            elif event.get("event") in ("playback-restart", "idle"):
+                self.loading = None
+                self.ready = changed = True
         return changed
 
     def play(self, paths, index):

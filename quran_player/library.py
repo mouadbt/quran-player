@@ -120,12 +120,15 @@ def scan(folders):
     return tracks
 
 
-def arrange(tracks, sort):
-    if sort == "length":
-        return sorted(tracks, key=lambda t: (-(t.length or 0), t.order))
+def arrange(tracks, sort, descending):
+    """Sorted copy. Equal dates and lengths are in name order; unknown lengths come last."""
+    if sort == "name":
+        return sorted(tracks, key=lambda t: t.order, reverse=descending)
+    tracks = sorted(tracks, key=lambda t: t.order)
     if sort == "date":
-        return sorted(tracks, key=lambda t: (-t.created, t.order))
-    return sorted(tracks, key=lambda t: t.order)
+        return sorted(tracks, key=lambda t: t.created, reverse=descending)
+    unknown = [t for t in tracks if t.length is None]
+    return sorted((t for t in tracks if t.length is not None), key=lambda t: t.length, reverse=descending) + unknown
 
 
 def search(tracks, query):
@@ -134,35 +137,38 @@ def search(tracks, query):
 
 
 def _probe(path):
+    """Length in seconds, 0 for a file without one, None when there was no answer."""
     try:
         out = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", "file:" + path],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20,
         ).stdout
         return float(out)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except ValueError:
+        return 0.0 if os.path.exists(path) else None
+    except (OSError, subprocess.TimeoutExpired):
         return None
 
 
-def measure(tracks, cache, on_change, stopped):
+def measure(tracks, cache, task, stopped):
     """Fill in track lengths, from the cache when the file has not changed."""
     missing = []
     for track in tracks:
         saved = cache.get(track.path)
         if isinstance(saved, list) and len(saved) == 3 and saved[:2] == [track.mtime, track.size]:
-            track.length = saved[2]
+            track.length = saved[2] or None
         else:
             missing.append(track)
-    on_change()
+    task.total = len(missing)
 
     def work(track):
         if stopped():
             return
         length = _probe(track.path)
         if length is not None:
-            track.length = length
+            track.length = length or None
             cache[track.path] = [track.mtime, track.size, length]
-            on_change()
+        task.finished.append(track)
 
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(work, missing))

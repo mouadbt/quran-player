@@ -8,6 +8,7 @@ import signal
 import sys
 import threading
 import time
+from collections import deque
 
 from . import config, ui
 from .app import App
@@ -15,6 +16,7 @@ from .player import Bars, Player
 from .term import Terminal
 
 TICK = 0.25  # clock refresh while playing
+SPIN = 0.1  # the same while the user has to wait
 ASK_COLORS = 5  # seconds between looks at the theme, so pywal changes show up
 
 
@@ -37,20 +39,18 @@ def run(terminal, player, cfg):
                 finished.put((None, None, error))
             wake()
 
-        if work:
-            threading.Thread(target=job, daemon=True).start()
-        else:
-            finished.put((done, None, None))
-            wake()
+        threading.Thread(target=job, daemon=True).start()
 
     signal.signal(signal.SIGWINCH, wake)
     app = App(cfg, player, background)
     bars, asked = None, 0.0
+    events = deque()  # keys and clicks that are still to be handled
     try:
         while app.running:
-            width, height = terminal.size()
             app.levels = bars.levels if bars else []
-            terminal.paint(ui.draw(app, width, height))
+            app.images, app.cell = terminal.images, terminal.cell()
+            app.load_cover()
+            terminal.paint(ui.draw(app, *terminal.size()))
 
             wanted = app.screen == "playing" and cfg["view"] == "bars" and not app.bars_note
             if wanted and not bars:
@@ -70,7 +70,7 @@ def run(terminal, player, cfg):
 
             # Sleep until something visible can have changed.
             moving = app.now and not player.state["pause"]
-            until = now + (TICK if moving else ASK_COLORS)
+            until = now + (SPIN if app.busy else TICK if moving else ASK_COLORS)
             changed = False
             while app.running and not changed and (left := until - time.monotonic()) > 0:
                 sources = [terminal.fd, wake_out, player, *([bars] if bars else [])]
@@ -93,7 +93,14 @@ def run(terminal, player, cfg):
                         app.bars_note = "cava stopped."
                         changed = True
                 if terminal.fd in ready:
-                    changed |= _input(app, terminal)
+                    for event in terminal.read():
+                        if event[0] == "color":
+                            changed |= terminal.theme.learn(*event[1:])
+                        elif event[0] == "images":
+                            terminal.images = changed = True
+                        else:
+                            events.append(event)
+                changed |= handle(app, terminal, events)
     finally:
         app.running = False
         if bars:
@@ -103,13 +110,16 @@ def run(terminal, player, cfg):
         app.save_lengths()
 
 
-def _input(app, terminal):
+def handle(app, terminal, events):
+    """Act on keys and clicks. While the user has to wait they are dropped. Only
+    in the first moment they are kept: most work is over before anyone notices."""
     changed = False
-    for event in terminal.read():
-        kind, *details = event
-        if kind == "color":
-            changed |= terminal.theme.learn(*details)
-            continue
+    while events and app.running:
+        if app.busy:
+            if app.busy.visible:
+                events.clear()
+            break
+        kind, *details = events.popleft()
         changed = True
         if kind == "key":
             app.key(*details)
@@ -130,7 +140,7 @@ def main():
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: sys.exit(0))
     cfg = config.load()
-    player = Player(cfg["volume"])
+    player = Player()
     try:
         with Terminal() as terminal:
             run(terminal, player, cfg)

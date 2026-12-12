@@ -37,7 +37,7 @@ The mouse works too.
 | `space` | Play or pause |
 | `←` `→` | Back or forward 10 seconds |
 | `n` `p` | Next or previous |
-| `j` `k` | Move in the list |
+| `j` `k` `↓` `↑` | Move in the list |
 | `enter` | Play the selected file |
 | `s` | Shuffle on or off |
 | `r` | Repeat: off, all, one |
@@ -48,10 +48,10 @@ The mouse works too.
 | --- | --- |
 | `/` | Search (`enter` plays the match, `esc` clears) |
 | `o` | Sort by date, name or length |
+| `O` | Reverse the order (or click the active sort button) |
 
 | Now Playing | Action |
 | --- | --- |
-| `↑` `↓` | Volume |
 | `v` | View: cover, bars, off |
 | `tab` | Show or hide the queue |
 
@@ -60,6 +60,9 @@ The mouse works too.
 - Your recordings are only read, never changed.
 - The queue is the whole library in its current sort order.
 - `018_al-kahf.mp3` shows as "018 Al-Kahf". A file named just `018.mp3` gets its surah name.
+- The cover is the picture inside the file, or else `cover`, `folder` or `front` (`.jpg`, `.png`, `.webp`) next to it. Without one you see a star. Covers need a terminal with the kitty graphics protocol, such as kitty or Ghostty.
+- While something takes time, such as reading the lengths of a new folder, the app shows its progress and takes no input. `Ctrl+C` always quits.
+- The volume is that of your system.
 - The bars show everything your speakers play, not only this app.
 - Settings are in `~/.config/quran_player/config.json`, cached lengths in `~/.cache/quran_player/`.
 

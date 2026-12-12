@@ -3,26 +3,30 @@
 Uses only temporary folders, never your saved settings or recordings.
 """
 
-import json
 import os
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+from collections import deque
 from pathlib import Path
 from unittest import mock
 
-from quran_player import config, library, ui
+from quran_player import config, covers, library, ui
+from quran_player.__main__ import handle
 from quran_player.app import App, edit
+from quran_player.covers import Cover
 from quran_player.library import Track, arrange, describe, search
 from quran_player.player import Player
+from quran_player.task import GRACE, Task
 from quran_player.term import Canvas, Theme, clip, parse, text_width
 
 
 class FakePlayer:
     def __init__(self):
-        self.state = {"path": None, "pause": False, "duration": None, "volume": 80, "time-pos": None}
+        self.state = {"path": None, "pause": False, "duration": None, "time-pos": None}
+        self.loading = None
         self.sent = []
 
     def send(self, *command):
@@ -61,12 +65,12 @@ class Isolated(unittest.TestCase):
 
 class AppTest(Isolated):
     def app(self, names=("001.mp3", "018_al-kahf.mp3", "036_ya-sin.mp3"), **settings):
-        cfg = dict(config.load(), sort="name", **settings)
+        cfg = {**config.load(), "sort": "name", "descending": False, **settings}
         if names:
             cfg["folders"] = [self.files(*names)]
 
         def background(work, done):
-            done(work() if work else None)
+            done(work())
 
         with mock.patch.object(library, "_probe", return_value=60.0):
             app = App(cfg, FakePlayer(), background)
@@ -119,10 +123,68 @@ class AppTest(Isolated):
         self.press(app, "esc")
         self.assertEqual((len(app.shown), app.shown[app.sel].num), (3, "036"))
 
-    def test_sort_keeps_the_selected_track(self):
+    def test_sort_direction(self):
         app = self.app()
-        self.press(app, "G", "o", "o")
-        self.assertEqual(app.shown[app.sel].num, "036")
+        nums = lambda: [t.num for t in app.shown]
+        self.press(app, "G", "O")
+        self.assertEqual((nums(), app.sel), (["036", "018", "001"], 0))
+        self.assertIn("name ↓", ui.draw(app, 142, 38).text())
+        self.press(app, "o")  # on to length, in its usual direction
+        self.assertEqual((app.cfg["sort"], app.cfg["descending"]), ("length", True))
+        self.press(app, "o", "o")
+        self.assertEqual((app.cfg["sort"], nums()), ("name", ["001", "018", "036"]))
+        app.set_sort("name")  # what a click on the active button does
+        self.assertEqual(nums(), ["036", "018", "001"])
+
+    def test_waiting_blocks_everything(self):
+        app = self.app()
+        waiting = []
+        app.background = lambda work, done: waiting.append((work, done))
+        app.scan()
+        events = deque([("key", "j")])
+        self.assertFalse(handle(app, None, events))
+        self.assertEqual(len(events), 1)  # kept: nobody has seen the indicator yet
+        app.tasks[0].started -= GRACE
+        app.tasks[0].total = 4
+        app.tasks[0].finished.append(1)
+        for screen in ("setup", "library", "playing"):
+            app.screen = screen
+            for size in ((60, 16), (142, 38)):
+                canvas = ui.draw(app, *size)
+                self.assertIn("Scanning your folders", canvas.text())
+                self.assertIn("1 / 4", canvas.text())
+                self.assertEqual((canvas.spots, canvas.image), ([], None))
+        app.screen = "library"
+        events += [("key", "q"), ("click", 5, 9), ("wheel", 1)]
+        handle(app, None, events)
+        self.assertEqual((len(events), app.sel, app.running), (0, 0, True))
+        while waiting:
+            work, done = waiting.pop(0)
+            done(work())
+        self.assertIsNone(app.busy)
+        handle(app, None, deque([("key", "j")]))
+        self.assertEqual(app.sel, 1)
+
+    def test_cover(self):
+        app = self.app()
+        self.press(app, "enter", "1")
+        wide, none = Cover(app.now.path, b"png", 1600, 800), Cover(app.now.path)
+        with mock.patch.object(covers, "read", return_value=wide) as read:
+            app.load_cover()
+            read.assert_not_called()  # this terminal shows no pictures
+            app.images = True
+            app.load_cover()
+            app.load_cover()
+            read.assert_called_once()
+        art, x, y, columns, rows = ui.draw(app, 142, 38).image
+        self.assertEqual((art, columns / rows), (wide, 4))
+        for w, h in ((60, 30), (76, 38), (240, 70)):
+            _, x, y, columns, rows = ui.draw(app, w, h).image
+            self.assertTrue(x > 8 and x + columns < w - 2 and y > 2 and y + rows < h - 12, (w, h, x, y, columns, rows))
+        app.cover = none
+        canvas = ui.draw(app, 142, 38)
+        self.assertIsNone(canvas.image)
+        self.assertIn(ui.star(14)[3], canvas.text())
 
     def test_first_launch(self):
         folder = self.files("a/001.mp3", "b/002.mp3")
@@ -205,7 +267,7 @@ class LibraryTest(Isolated):
     def test_scan(self):
         folder = self.files("b/10.mp3", "b/2.MP3", "a.ogg", "cover.jpg", "odd\nname.mp3")
         tracks = library.scan([folder, folder + "/b", "/nowhere"])
-        names = lambda tracks: [t.file for t in arrange(tracks, "name")]
+        names = lambda tracks: [t.file for t in arrange(tracks, "name", False)]
         self.assertEqual(names(tracks), ["a.ogg", "odd\nname.mp3", "2.MP3", "10.mp3"])
         self.assertEqual(names(library.scan([folder + "/b", folder])), ["2.MP3", "10.mp3", "a.ogg", "odd\nname.mp3"])
         self.assertTrue(all(abs(t.created - time.time()) < 60 for t in tracks))
@@ -213,30 +275,60 @@ class LibraryTest(Isolated):
     def test_sort_and_search(self):
         track = lambda title, created, length: Track(title, title + ".mp3", "", "", title, created, length=length)
         tracks = [track("Hud", 1, 30), track("Al-Kahf", 3, None), track("الكَهْف", 2, 90)]
-        order = lambda sort: [t.title for t in arrange(tracks, sort)]
-        self.assertEqual(order("date"), ["Al-Kahf", "الكَهْف", "Hud"])
-        self.assertEqual(order("length"), ["الكَهْف", "Hud", "Al-Kahf"])
+        order = lambda sort, descending: [t.title for t in arrange(tracks, sort, descending)]
+        self.assertEqual(order("date", True), ["Al-Kahf", "الكَهْف", "Hud"])
+        self.assertEqual(order("date", False), ["Hud", "الكَهْف", "Al-Kahf"])
+        self.assertEqual(order("length", True), ["الكَهْف", "Hud", "Al-Kahf"])
+        self.assertEqual(order("length", False), ["Hud", "الكَهْف", "Al-Kahf"])  # unknown stays last
         self.assertEqual([t.title for t in search(tracks, "alk")], ["Al-Kahf"])
         self.assertEqual([t.title for t in search(tracks, "الكهف")], ["الكَهْف"])
 
     def test_lengths_are_cached(self):
         track = Track("/x.mp3", "x.mp3", "", "", "X", mtime=5, size=9)
         cache = {"/x.mp3": [5, 9, 12.5]}
-        with mock.patch.object(library, "_probe", side_effect=AssertionError):
-            library.measure([track], cache, lambda: None, lambda: False)
-        self.assertEqual(track.length, 12.5)
+
+        def measure(probe):
+            task = Task("")
+            with mock.patch.object(library, "_probe", side_effect=probe):
+                library.measure([track], cache, task, lambda: False)
+            return task.total, len(task.finished), track.length
+
+        self.assertEqual(measure([]), (0, 0, 12.5))
         track.size = 10
-        with mock.patch.object(library, "_probe", return_value=20.0):
-            library.measure([track], cache, lambda: None, lambda: False)
+        self.assertEqual(measure([20.0]), (1, 1, 20.0))
         self.assertEqual(cache["/x.mp3"], [5, 10, 20.0])
+        track.size = 11
+        self.assertEqual(measure([0.0]), (1, 1, None))  # not audio: remembered
+        self.assertEqual(measure([]), (0, 0, None))
+        track.size = 12
+        self.assertEqual(measure([None]), (1, 1, None))  # no answer: asked again next time
+        self.assertEqual(measure([7.0]), (1, 1, 7.0))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_covers(self):
+        make = lambda *args: subprocess.run(["ffmpeg", "-v", "error", *args], check=True, cwd=self.dir)
+        make("-f", "lavfi", "-i", "color=red:s=320x180", "-frames:v", "1", "art.png")
+        make("-f", "lavfi", "-i", "color=blue:s=3000x3000", "-frames:v", "1", "big.png")
+        make("-f", "lavfi", "-i", "anullsrc=d=1", "plain.mp3")
+        make("-i", "plain.mp3", "-i", "art.png", "-map", "0", "-map", "1", "-c", "copy", "art.mp3")
+        size = lambda name: (lambda c: (c.width, c.height, bool(c.png)))(covers.read(str(self.dir / name)))
+        self.assertEqual(size("art.mp3"), (320, 180, True))
+        self.assertEqual(size("plain.mp3"), (0, 0, False))
+        (self.dir / "big.png").rename(self.dir / "Cover.PNG")
+        self.assertEqual(size("plain.mp3"), (512, 512, True))
+        self.assertEqual(size("art.mp3"), (320, 180, True))
 
 
 class ConfigTest(Isolated):
     def test_bad_values_fall_back(self):
         config.write_json(config.config_file(), {
-            "folder": "/old", "folders": ["~/a", 3], "sort": "nope", "volume": 900, "shuffle": "yes", "view": "bars",
+            "folder": "/old", "folders": ["~/a", 3], "sort": "nope", "volume": 80, "shuffle": "yes", "view": "bars",
         })
-        self.assertEqual(config.load(), dict(config.DEFAULTS, folders=["~/a"], volume=100, view="bars"))
+        self.assertEqual(config.load(), dict(config.DEFAULTS, folders=["~/a"], view="bars"))
+
+    def test_settings_from_before_directions(self):
+        config.write_json(config.config_file(), {"sort": "name"})
+        self.assertFalse(config.load()["descending"])
 
     def test_broken_file(self):
         config.config_file().parent.mkdir(parents=True)
@@ -253,11 +345,12 @@ class TermTest(unittest.TestCase):
         ], b"\033"))
 
     def test_parse_waits_for_the_rest(self):
-        whole = b"\033]4;2;rgb:9b9b/8b8b/6d6d\033\\\033[5~" + "ك".encode()
+        whole = b"\033]4;2;rgb:9b9b/8b8b/6d6d\033\\\033_Gi=7114;OK\033\\\033_Gi=7114;EBAD:no\033\\\033[5~" + "ك".encode()
+        events = [("color", "accent", (155, 139, 109)), ("images",), ("key", "pgup"), ("key", "ك")]
         for cut in range(len(whole)):
             first, rest = parse(whole[:cut])
             second, _ = parse(rest + whole[cut:])
-            self.assertEqual(first + second, [("color", "accent", (155, 139, 109)), ("key", "pgup"), ("key", "ك")], cut)
+            self.assertEqual(first + second, events, cut)
 
     def test_text(self):
         self.assertEqual(clip("Al-Kahf", 4), "Al-…")
@@ -292,7 +385,7 @@ class PlayerTest(Isolated):
                 check=True,
             )
             self.paths.append(str(path))
-        self.player = Player(50, extra=["--ao=null"])
+        self.player = Player(extra=["--ao=null"])
         self.addCleanup(self.player.close)
 
     def wait(self, **expected):
@@ -306,7 +399,7 @@ class PlayerTest(Isolated):
     def test_queue(self):
         a, b, short = self.paths
         self.player.play(self.paths, 1)
-        self.wait(path=b, pause=False, volume=50)
+        self.wait(path=b, pause=False)
         self.player.reorder([b, short, a], 0)
         self.player.send("playlist-next")
         self.wait(path=short)
@@ -328,6 +421,23 @@ class PlayerTest(Isolated):
         self.player.send("playlist-next")
         self.wait(path=short)
         self.wait(path=None)
+
+    def test_opening_always_ends(self):
+        def opened():
+            started = False
+            deadline = time.monotonic() + 5
+            while not started or self.player.loading:
+                self.assertLess(time.monotonic(), deadline)
+                self.player.pump()
+                started |= bool(self.player.loading)
+
+        self.player.play(self.paths, 0)
+        opened()
+        self.player.send("set_property", "pause", True)
+        self.player.send("playlist-next")  # also while paused
+        opened()
+        self.player.play(["/nowhere/1.mp3", "/nowhere/2.mp3"], 0)  # and when nothing can be opened
+        opened()
 
     def test_huge_queue_does_not_hang(self):
         paths = [f"/nowhere/{i}.mp3" for i in range(8000)] + [self.paths[0]]

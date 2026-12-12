@@ -1,9 +1,12 @@
-"""Terminal basics: colours from the user's theme, a drawing canvas, keys and mouse."""
+"""Terminal basics: colours from the user's theme, a drawing canvas, pictures, keys and mouse."""
 
+import base64
+import fcntl
 import os
 import re
 import select
 import signal
+import struct
 import sys
 import termios
 import tty
@@ -93,6 +96,7 @@ class Canvas:
         self.w, self.h = width, height
         self.rows = [[(" ", "")] * width for _ in range(height)]
         self.spots = []  # clickable areas
+        self.image = None  # (cover, x, y, columns, rows)
 
     def put(self, x, y, text, style="", width=None, click=None):
         """Write text, cut to width. Returns the column after it."""
@@ -157,13 +161,15 @@ COLOR_NAMES = {b"10": "fg", b"11": "bg", b"4;2": "accent"}
 _MOUSE = re.compile(rb"\033\[<(\d+);(\d+);(\d+)([Mm])")
 _COLOR = re.compile(rb"\033\](10|11|4;2);rgba?:([0-9a-fA-F]+)/([0-9a-fA-F]+)/([0-9a-fA-F]+)")
 _OSC = re.compile(rb"\033\][^\033\a]*(?:\033\\|\a)")
+_IMAGE = re.compile(rb"\033_[^\033]*\033\\")
 _ESCAPE = re.compile(rb"\033(?:\[[0-?]*[ -/]*[@-~]|O[A-Za-z])")
 
 
 def parse(data):
     """Bytes -> (events, unfinished rest).
 
-    Events are ("key", name), ("click", x, y), ("wheel", step) and ("color", name, rgb).
+    Events are ("key", name), ("click", x, y), ("wheel", step), ("color", name, rgb)
+    and ("images",) when the terminal says it can show pictures.
     """
     events = []
     while data:
@@ -178,6 +184,12 @@ def parse(data):
                 if color:
                     rgb = tuple(int(part, 16) * 255 // (16 ** len(part) - 1) for part in color.groups()[1:])
                     events.append(("color", COLOR_NAMES[color[1]], rgb))
+            elif data[:2] == b"\033_":
+                match = _IMAGE.match(data)
+                if not match:
+                    break
+                if match[0].endswith(b";OK\033\\"):
+                    events.append(("images",))
             elif data[:2] in (b"\033[", b"\033O"):
                 match = _ESCAPE.match(data)
                 if not match:
@@ -214,12 +226,21 @@ class Terminal:
     ENTER = "\033[?1049h\033[?25l\033[?7l\033[?1000h\033[?1006h"
     LEAVE = "\033[?1006l\033[?1000l\033[?7h\033[?25h\033[0m\033[?1049l"
 
+    # Pictures use the kitty graphics protocol, under one number for this app.
+    IMAGE = 7114
+    ASK_IMAGES = f"\033_Gi={IMAGE},s=1,v=1,a=q,t=d,f=24;AAAA\033\\"
+    HIDE_IMAGE = f"\033_Ga=d,d=i,i={IMAGE},q=2\033\\"
+    FORGET_IMAGE = f"\033_Ga=d,d=I,i={IMAGE},q=2\033\\"
+
     def __init__(self):
         self.fd = sys.stdin.fileno()
         self.out = sys.stdout.fileno()
         self.theme = Theme()
+        self.images = False  # known once the terminal has answered
         self.shown = []
         self.shown_codes = None
+        self.shown_image = None
+        self.sent_cover = None
 
     def __enter__(self):
         self.saved = termios.tcgetattr(self.fd)
@@ -228,14 +249,14 @@ class Terminal:
         mode[0] &= ~(termios.IXON | termios.ICRNL)
         mode[6][termios.VSUSP] = b"\0"  # Ctrl+Z would leave a broken screen
         termios.tcsetattr(self.fd, termios.TCSANOW, mode)
-        self.write(self.ENTER)
+        self.write(self.ENTER + self.ASK_IMAGES)
         return self
 
     def __exit__(self, *_):
         for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, signal.SIG_IGN)  # nothing may interrupt the cleanup
         try:
-            self.write(self.LEAVE)
+            self.write((self.FORGET_IMAGE if self.images else "") + self.LEAVE)
             termios.tcsetattr(self.fd, termios.TCSAFLUSH, self.saved)
         except (OSError, termios.error):
             pass  # the window is already gone
@@ -251,6 +272,11 @@ class Terminal:
     def size(self):
         size = os.get_terminal_size(self.out)
         return size.columns, size.lines
+
+    def cell(self):
+        """Width of a character divided by its height, for undistorted pictures."""
+        lines, columns, width, height = struct.unpack("HHHH", fcntl.ioctl(self.out, termios.TIOCGWINSZ, bytes(8)))
+        return (width / columns) / (height / lines) if width and height else 0.5
 
     def read(self):
         events, rest = [], b""
@@ -268,10 +294,14 @@ class Terminal:
         return events
 
     def paint(self, canvas):
-        """Write only the rows that changed."""
-        if self.shown_codes != self.theme.codes or len(self.shown) != canvas.h:
-            self.shown, self.shown_codes = [None] * canvas.h, self.theme.codes
+        """Write only the rows that changed, and the picture when it did."""
         out = []
+        resized = len(self.shown) != canvas.h or len(self.shown[0]) != canvas.w
+        if resized or self.shown_codes != self.theme.codes:
+            self.shown, self.shown_codes = [None] * canvas.h, self.theme.codes
+        if self.shown_image and (resized or self.shown_image != canvas.image):
+            out.append(self.HIDE_IMAGE)
+            self.shown_image = None
         for y, row in enumerate(canvas.rows):
             if row == self.shown[y]:
                 continue
@@ -282,6 +312,23 @@ class Terminal:
                     style = cell_style
                     out.append(self.theme.sgr(style))
                 out.append(ch)
+        if canvas.image and not self.shown_image:
+            cover, x, y, columns, rows = canvas.image
+            if self.sent_cover is not cover:
+                out.append(self._picture(cover.png))
+                self.sent_cover = cover
+            out.append(f"\033[{y + 1};{x + 1}H\033_Ga=p,i={self.IMAGE},p=1,c={columns},r={rows},C=1,q=2\033\\")
+            self.shown_image = canvas.image
         if out:
             self.write("\033[?2026h" + "".join(out) + "\033[0m\033[?2026l")
         self.shown = canvas.rows
+
+    def _picture(self, png):
+        """Hands a picture to the terminal, in pieces of the size the protocol allows."""
+        data = base64.standard_b64encode(png).decode()
+        pieces = [data[i : i + 4096] for i in range(0, len(data), 4096)]
+        out = []
+        for i, piece in enumerate(pieces):
+            head = f"a=t,f=100,t=d,i={self.IMAGE},q=2," if i == 0 else ""
+            out.append(f"\033_G{head}m={int(i < len(pieces) - 1)};{piece}\033\\")
+        return self.FORGET_IMAGE + "".join(out)

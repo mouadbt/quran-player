@@ -7,9 +7,9 @@ from pathlib import Path
 DEFAULTS = {
     "folders": [],
     "sort": "date",
+    "descending": True,
     "shuffle": False,
     "repeat": "off",
-    "volume": 80,
     "view": "cover",
     "queue": True,
 }
@@ -18,6 +18,8 @@ CHOICES = {
     "repeat": ("off", "all", "one"),
     "view": ("cover", "bars", "off"),
 }
+# The usual direction: newest first, A to Z, longest first.
+DESCENDING = {"date": True, "name": False, "length": True}
 
 
 def _dir(env, fallback):
@@ -49,15 +51,17 @@ def write_json(path, data):
 
 def load():
     """Defaults, overridden by every saved value that is still valid."""
-    cfg = dict(DEFAULTS, folders=[])
+    saved = {}
     for key, value in read_json(config_file()).items():
         if key not in DEFAULTS or type(value) is not type(DEFAULTS[key]):
             continue
         if key in CHOICES and value not in CHOICES[key]:
             continue
-        cfg[key] = value
+        saved[key] = value
+    cfg = {**DEFAULTS, **saved}
     cfg["folders"] = [f for f in cfg["folders"] if isinstance(f, str)]
-    cfg["volume"] = max(0, min(100, cfg["volume"]))
+    if "descending" not in saved:
+        cfg["descending"] = DESCENDING[cfg["sort"]]
     return cfg
 
 
