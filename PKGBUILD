@@ -1,6 +1,6 @@
 # Maintainer: Mouad <mouadbt@users.noreply.github.com>
 pkgname=quran-player-git
-pkgver=2.1.0
+pkgver=2.1.1
 pkgrel=1
 pkgdesc="Terminal player for your own Quran recordings"
 arch=('any')

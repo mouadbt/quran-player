@@ -235,10 +235,6 @@ def playing(app, c):
         left = 7
         c.box(1, y, left, h)
         c.put(2, y + 1, "  »  ", "tint accent", click=lambda _: app.toggle_queue())
-        if app.now:
-            total = str(len(app.queue))
-            c.put(2, y + 3, str(app.pos + 1).zfill(len(total)).center(5), "accent bold")
-            c.put(2, y + 4, f"/{total}".center(5), "muted")
     panel(app, c, left + 2, y, c.w - left - 3, h)
     footer(c, [
         ("space", "play/pause"), ("← →", "seek"), ("n/p", "next/prev"), ("j/k", "queue"), ("enter", "play"),
@@ -248,8 +244,7 @@ def playing(app, c):
 
 
 def queue(app, c, x, y, w, h):
-    place = f" {app.pos + 1}/{len(app.queue)}" if app.now else ""
-    c.box(x, y, w, h, f"Queue{place}")
+    c.box(x, y, w, h, f"Queue{place(app)}")
     c.put(x + w - 5, y, " « ", "key", click=lambda _: app.toggle_queue())
     app.page = rows = h - 2
     app.queue_top = scroll(app.queue_sel, app.queue_top, rows, len(app.queue))
@@ -274,8 +269,13 @@ def queue(app, c, x, y, w, h):
         c.click(x + 1, row, w - 2, 1, lambda _, i=i: app.play_queued(i))
 
 
+def place(app):
+    """Position in the queue, for the title of whichever box is there to show it."""
+    return f" {app.pos + 1}/{len(app.queue)}" if app.now else ""
+
+
 def panel(app, c, x, y, w, h):
-    c.box(x, y, w, h, "Now Playing")
+    c.box(x, y, w, h, "Now Playing" + ("" if app.queue_visible else place(app)))
     at = x + w - 1
     for view in ("off", "bars", "cover"):
         at -= len(view) + 2

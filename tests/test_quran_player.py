@@ -106,6 +106,16 @@ class AppTest(Isolated):
         self.press(app, "s")
         self.assertEqual((app.now.num, app.pos), ("003", 2))
 
+    def test_position_stays_on_one_line_without_the_queue(self):
+        app = self.app([f"{n:04} file.mp3" for n in range(1, 1638)])
+        self.press(app, "enter", "1")
+        self.assertIn("Queue 1/1637 ", ui.draw(app, 142, 38).text())
+        self.press(app, "tab")
+        for width in (60, 142):
+            text = ui.draw(app, width, 38).text()
+            self.assertIn("Now Playing 1/1637 ", text)
+            self.assertEqual(text.count("1637"), 1)
+
     def test_space_starts_when_nothing_plays(self):
         app = self.app()
         self.press(app, " ")
