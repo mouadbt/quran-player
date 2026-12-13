@@ -1,6 +1,6 @@
-# One Desktop Quran Player
+# One Tilawa Player
 
-![Version](https://img.shields.io/badge/version-2.2.0-purple)
+![Version](https://img.shields.io/badge/version-2.2.1-purple)
 ![Linux](https://img.shields.io/badge/Linux-supported-blue?logo=linux&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3-blue?logo=python&logoColor=white)
 ![No Tracking](https://img.shields.io/badge/tracking-none-lightgrey)
@@ -70,7 +70,7 @@ Free and open-source under AGPL-3.0.
 ## Project Structure
 
 ```
-one-desktop-quran-player/
+one-tilawa-player/
 ├── quran_player/
 │   ├── __main__.py         # Starts the app and waits for input
 │   ├── app.py              # State and what every key does
@@ -101,8 +101,8 @@ sudo pacman -S python mpv ffmpeg
 2. Clone and install into `~/.local`:
 
 ```bash
-git clone https://github.com/mouadbt/one-desktop-quran-player.git
-cd one-desktop-quran-player
+git clone https://github.com/mouadbt/one-tilawa-player.git
+cd one-tilawa-player
 ./install.sh
 ```
 
@@ -133,7 +133,7 @@ python3 -m unittest
 
 ## Usage
 
-Start it with `quran-player`, or open **One Desktop Quran Player** from your app launcher. On the first launch, add the folders that hold your recordings.
+Start it with `quran-player`, or open **One Tilawa Player** from your app launcher. On the first launch, add the folders that hold your recordings.
 
 ### Keyboard Shortcuts
 
@@ -210,7 +210,7 @@ See the [LICENSE](LICENSE) file for details.
 
 ## Support
 
-If you find a bug or have an idea, open an issue on [GitHub](https://github.com/mouadbt/one-desktop-quran-player/issues).
+If you find a bug or have an idea, open an issue on [GitHub](https://github.com/mouadbt/one-tilawa-player/issues).
 
 ---
 

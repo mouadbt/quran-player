@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=One Desktop Quran Player
+Name=One Tilawa Player
 GenericName=Quran Player
 Comment=Play your own Quran recordings in the terminal
 Exec=quran-player
 Icon=audio-x-generic
 Terminal=true
 Categories=AudioVideo;Audio;Player;
-Keywords=quran;recitation;audio;terminal;
+Keywords=quran;tilawa;recitation;audio;terminal;
