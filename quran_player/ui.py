@@ -21,7 +21,7 @@ def draw(app, w, h):
     if w < MIN_WIDTH or h < MIN_HEIGHT:
         c.put(1, 0, "Make the window a bit bigger.", "key")
         return c
-    c.put(c.put(1, 0, "~/quran ", "accent bold"), 0, "$ tilawa", "muted")
+    c.put(c.put(1, 0, "~/quran ", "accent bold"), 0, "$ quran-player", "muted")
     c.put(1, 1, "─" * (w - 2), "line")
     c.put(1, h - 2, "─" * (w - 2), "line")
     {"setup": setup, "library": library, "playing": playing}[app.screen](app, c)

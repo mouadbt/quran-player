@@ -1,72 +1,167 @@
-# Quran Player
+# One Desktop Quran Player
 
-A terminal player for your own Quran recordings. Pick your folders once, then search, sort and play. It uses the colours of your terminal theme and follows them when they change (pywal included).
+![Version](https://img.shields.io/badge/version-2.2.0-purple)
+![Linux](https://img.shields.io/badge/Linux-supported-blue?logo=linux&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3-blue?logo=python&logoColor=white)
+![No Tracking](https://img.shields.io/badge/tracking-none-lightgrey)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-yellow.svg)](LICENSE)
+
+A terminal player for your own Quran recordings. Pick your folders once, then search, sort and play. It uses the colours of your terminal theme and follows them when they change.
+
+Free and open-source under AGPL-3.0.
+
+![Now Playing](./screenshots/now-playing.webp)
+
+## Table of Contents
+
+- [Screenshots](#screenshots)
+- [Features](#features)
+- [Tech Stack](#tech-stack)
+- [Project Structure](#project-structure)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Settings](#settings)
+- [Privacy](#privacy)
+- [Contributing](#contributing)
+- [License](#license)
+- [Support](#support)
+
+## Screenshots
+
+![Library](./screenshots/library.webp)
+
+![Search](./screenshots/search.webp)
+
+![Live bars](./screenshots/bars.webp)
+
+![A file without a cover](./screenshots/no-cover.webp)
+
+![First launch](./screenshots/first-launch.webp)
+
+![Waiting indicator](./screenshots/waiting.webp)
+
+![Green terminal theme](./screenshots/theme-green.webp)
+
+![Light terminal theme](./screenshots/theme-light.webp)
+
+## Features
+
+- **Your Own Files**: Add one or more folders, subfolders included. Plays mp3, m4a, m4b, aac, flac, wav, ogg, opus and wma.
+- **Terminal Theme**: Takes its colours from your terminal and follows changes while running, pywal included.
+- **Search**: Type a name, press `Enter`, and the match plays.
+- **Sorting**: By date, name or length, in both directions.
+- **Queue**: The whole library in its current order. Can be hidden.
+- **Covers**: Shows the picture inside the file, or the one in its folder.
+- **Live Bars**: Optional bars that move with the sound.
+- **Surah Names**: A file named just `018.mp3` shows as "018 Al-Kahf".
+- **Shuffle and Repeat**: Repeat all or only one.
+- **Waiting Indicator**: Slow work shows its progress, and the app takes no input until it is done.
+- **Keyboard and Mouse**: Everything works with both.
+- **Media Keys**: Work through `mpv-mpris`.
+
+## Tech Stack
+
+- **Python 3**: Standard library only, nothing to install with pip
+- **mpv**: Playback
+- **ffmpeg**: File lengths and covers
+- **cava**: Live bars (optional)
+- **mpv-mpris**: Media keys (optional)
+
+## Project Structure
 
 ```
-┌ Queue 18/114 ───────────── « ┐ ┌ Now Playing ───────────── cover ─ bars ─ off ┐
-│   017 Al-Isra          28:14 │ │                                              │
-│ ▶ 018 Al-Kahf          31:20 │ │                018_al-kahf.mp3               │
-│   019 Maryam           17:42 │ │   ━━━━━━━━━━━━━━━━╺━━━━━━━━━━━━━━━━━━━━━━━   │
-│   020 Ta-Ha            24:05 │ │   12:32                     -18:48 / 31:20   │
-│   021 Al-Anbiya        22:31 │ │           |◀    «     ||     »    ▶|         │
-└──────────────────────────────┘ └──────────────────────────────────────────────┘
+one-desktop-quran-player/
+├── quran_player/
+│   ├── __main__.py         # Starts the app and waits for input
+│   ├── app.py              # State and what every key does
+│   ├── ui.py               # Draws the three screens
+│   ├── term.py             # Terminal colours, drawing, keys and mouse
+│   ├── library.py          # Finds files and reads their details
+│   ├── covers.py           # Cover pictures
+│   ├── player.py           # mpv and cava
+│   ├── task.py             # Work the user has to wait for
+│   └── config.py           # Saved settings
+├── tests/                  # Unit tests
+├── screenshots/            # Screenshots for README
+├── install.sh              # Installs into ~/.local
+├── PKGBUILD                # Arch package
+└── quran-player.desktop    # App launcher entry
 ```
 
-## Install
+## Installation
+
+### From Source (Recommended)
+
+1. Install what it needs:
 
 ```bash
-sudo pacman -S python mpv
-git clone https://github.com/mouadbt/quran-player.git
-cd quran-player
+sudo pacman -S python mpv ffmpeg
+```
+
+2. Clone and install into `~/.local`:
+
+```bash
+git clone https://github.com/mouadbt/one-desktop-quran-player.git
+cd one-desktop-quran-player
 ./install.sh
 ```
 
-This installs into `~/.local`. To build an Arch package instead, run `makepkg -si`.
+3. Optional, for the live bars and media keys:
 
-Optional: `cava` for the live bars, `mpv-mpris` for media keys.
+```bash
+sudo pacman -S cava mpv-mpris
+```
 
-Start it with `quran-player`, or from rofi or any app launcher.
+> Note: On other Linux distributions, install the same programs with your own package manager.
 
-## Keys
+### Arch Package
 
-The mouse works too.
+In the cloned folder:
 
-| Key | Action |
-| --- | --- |
-| `1` `2` | Now Playing, Library |
-| `space` | Play or pause |
-| `←` `→` | Back or forward 10 seconds |
-| `n` `p` | Next or previous |
-| `j` `k` `↓` `↑` | Move in the list |
-| `enter` | Play the selected file |
-| `s` | Shuffle on or off |
-| `r` | Repeat: off, all, one |
-| `f` | Change folders |
-| `q` | Quit |
+```bash
+makepkg -si
+```
 
-| Library | Action |
-| --- | --- |
-| `/` | Search (`enter` plays the match, `esc` clears) |
-| `o` | Sort by date, name or length |
-| `O` | Reverse the order (or click the active sort button) |
+### Development Mode
 
-| Now Playing | Action |
-| --- | --- |
-| `v` | View: cover, bars, off |
-| `tab` | Show or hide the queue |
+Run it without installing, and run the tests:
 
-## Good to know
+```bash
+python3 -m quran_player
+python3 -m unittest
+```
 
-- Your recordings are only read, never changed.
-- The queue is the whole library in its current sort order.
-- `018_al-kahf.mp3` shows as "018 Al-Kahf". A file named just `018.mp3` gets its surah name.
-- The cover is the picture inside the file, or else `cover`, `folder` or `front` (`.jpg`, `.png`, `.webp`) next to it. Without one you see a star. Covers need a terminal with the kitty graphics protocol, such as kitty or Ghostty.
-- While something takes time, such as reading the lengths of a new folder, the app shows its progress and takes no input. `Ctrl+C` always quits.
-- The volume is that of your system.
-- The bars show everything your speakers play, not only this app.
-- Settings are in `~/.config/quran_player/config.json`, cached lengths in `~/.cache/quran_player/`.
+## Usage
 
-## Window manager
+Start it with `quran-player`, or open **One Desktop Quran Player** from your app launcher. On the first launch, add the folders that hold your recordings.
+
+### Keyboard Shortcuts
+
+**Everywhere**
+
+- `1` / `2` - Now Playing / Library.
+- `Space` - Play or pause.
+- `←` / `→` - Back or forward 10 seconds.
+- `n` / `p` - Next or previous.
+- `j` / `k` or `↓` / `↑` - Move in the list.
+- `Enter` - Play the selected file.
+- `s` - Shuffle on or off.
+- `r` - Repeat off, all or one.
+- `f` - Change folders.
+- `q` - Quit.
+
+**Library**
+
+- `/` - Search. `Enter` plays the match, `Esc` clears.
+- `o` - Sort by date, name or length.
+- `O` - Reverse the order, or click the active sort button.
+
+**Now Playing**
+
+- `v` - Switch between cover, bars and off.
+- `Tab` - Show or hide the queue.
+
+### Window Manager
 
 i3:
 
@@ -80,13 +175,43 @@ Hyprland:
 bind = $mainMod SHIFT, Q, exec, kitty -e quran-player
 ```
 
-## Development
+### Good to Know
 
-```bash
-python3 -m quran_player
-python3 -m unittest
-```
+- Covers need a terminal with the kitty graphics protocol, such as kitty or Ghostty. Other terminals show a star.
+- A cover next to the files must be named `cover`, `folder` or `front` (`.jpg`, `.jpeg`, `.png` or `.webp`).
+- The bars show everything your speakers play, not only this app.
+- The volume is that of your system.
+- `Ctrl+C` always quits, even while the app is busy.
+
+## Settings
+
+Saved on their own when you change something in the app:
+
+- **Settings**: `~/.config/quran_player/config.json`
+- **File lengths**: `~/.cache/quran_player/lengths.json`, safe to delete
+
+## Privacy
+
+- The app does not collect or send any data, and has no network code.
+- Your recordings are only read, never changed.
+- Settings stay on your computer.
+
+## Contributing
+
+By submitting a contribution, you agree that your contribution will be licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 
 ## License
 
-MIT
+Copyright (C) 2026 Mouad
+
+This project is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+
+See the [LICENSE](LICENSE) file for details.
+
+## Support
+
+If you find a bug or have an idea, open an issue on [GitHub](https://github.com/mouadbt/one-desktop-quran-player/issues).
+
+---
+
+**Made with ❤️ for the Muslim Ummah**
