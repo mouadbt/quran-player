@@ -6,7 +6,7 @@
 ![No Tracking](https://img.shields.io/badge/tracking-none-lightgrey)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-yellow.svg)](LICENSE)
 
-A terminal player for your own Quran recordings. Pick your folders once, then search, sort and play. It uses the colours of your terminal theme and follows them when they change.
+A terminal player for your own Quran recordings. Pick your folders once, then search, sort and play. Half terminal, half Material 3 Expressive: a prompt and a status line, big round buttons, and the colours of your terminal theme.
 
 Free and open-source under AGPL-3.0.
 
@@ -49,8 +49,9 @@ Free and open-source under AGPL-3.0.
 - **Your Own Files**: Add one or more folders, subfolders included. Plays mp3, m4a, m4b, aac, flac, wav, ogg, opus and wma.
 - **Terminal Theme**: Takes its colours from your terminal and follows changes while running, pywal included.
 - **Search**: Type a name, press `Enter`, and the match plays.
-- **Sorting**: By date, name or length, in both directions.
-- **Queue**: The whole library in its current order. Can be hidden.
+- **Sorting**: By date, name or length, in both directions. The date shows while sorting by it, or always in a wide window.
+- **Queue**: The whole library in its current order.
+- **One Screen**: Player and list side by side, or on top of each other in an upright window. The list can be hidden.
 - **Covers**: Shows the picture inside the file, or the one in its folder.
 - **Live Bars**: Optional bars that move with the sound.
 - **Surah Names**: A file named just `018.mp3` shows as "018 Al-Kahf".
@@ -74,7 +75,8 @@ one-tilawa-player/
 ├── quran_player/
 │   ├── __main__.py         # Starts the app and waits for input
 │   ├── app.py              # State and what every key does
-│   ├── ui.py               # Draws the three screens
+│   ├── ui.py               # Draws the player, the list and the status line
+│   ├── shapes.py           # Round boxes, the star, the wave and covers
 │   ├── term.py             # Terminal colours, drawing, keys and mouse
 │   ├── library.py          # Finds files and reads their details
 │   ├── covers.py           # Cover pictures
@@ -139,7 +141,7 @@ Start it with `quran-player`, or open **One Tilawa Player** from your app launch
 
 **Everywhere**
 
-- `1` / `2` - Now Playing / Library.
+- `1` / `2` - Queue / Library.
 - `Space` - Play or pause.
 - `←` / `→` - Back or forward 10 seconds.
 - `n` / `p` - Next or previous.
@@ -147,19 +149,17 @@ Start it with `quran-player`, or open **One Tilawa Player** from your app launch
 - `Enter` - Play the selected file.
 - `s` - Shuffle on or off.
 - `r` - Repeat off, all or one.
+- `v` - Switch between cover, bars and off.
+- `Tab` - Show or hide the list.
+- `/` - Search. `Enter` plays the match, `Esc` clears.
 - `f` - Change folders.
+- `?` - Show all keys.
 - `q` - Quit.
 
 **Library**
 
-- `/` - Search. `Enter` plays the match, `Esc` clears.
 - `o` - Sort by date, name or length.
-- `O` - Reverse the order, or click the active sort button.
-
-**Now Playing**
-
-- `v` - Switch between cover, bars and off.
-- `Tab` - Show or hide the queue.
+- `O` - Reverse the order.
 
 ### Window Manager
 
@@ -177,9 +177,11 @@ bind = $mainMod SHIFT, Q, exec, kitty -e quran-player
 
 ### Good to Know
 
-- Covers need a terminal with the kitty graphics protocol, such as kitty or Ghostty. Other terminals show a star.
+- It looks best in kitty 0.40 or newer. Covers, round shapes and the wave need the kitty graphics protocol, big letters the kitty text sizing protocol. Other terminals get a plainer look.
+- The icons need a [Nerd Font](https://www.nerdfonts.com).
+- The accents are colours 4 (blue) and 5 (magenta) of your terminal theme.
 - A cover next to the files must be named `cover`, `folder` or `front` (`.jpg`, `.jpeg`, `.png` or `.webp`).
-- The bars show everything your speakers play, not only this app.
+- The bars rest while nothing plays here. While a tilawa plays, they also pick up sound from other apps.
 - The volume is that of your system.
 - `Ctrl+C` always quits, even while the app is busy.
 

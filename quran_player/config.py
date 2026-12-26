@@ -11,7 +11,6 @@ DEFAULTS = {
     "shuffle": False,
     "repeat": "off",
     "view": "cover",
-    "queue": True,
 }
 CHOICES = {
     "sort": ("date", "name", "length"),

@@ -17,6 +17,7 @@ from .term import Terminal
 
 TICK = 0.25  # clock refresh while playing
 SPIN = 0.1  # the same while the user has to wait
+SETTLE = 0.5  # after a resize everything is drawn once more: kitty can lose pictures during it
 ASK_COLORS = 5  # seconds between looks at the theme, so pywal changes show up
 
 
@@ -41,36 +42,50 @@ def run(terminal, player, cfg):
 
         threading.Thread(target=job, daemon=True).start()
 
-    signal.signal(signal.SIGWINCH, wake)
+    settled = None  # when the window has probably reached its final size
+
+    def resized(*_):
+        nonlocal settled
+        settled = time.monotonic() + SETTLE
+        terminal.shown_size = None  # also when it is back at its old size
+        wake()
+
+    signal.signal(signal.SIGWINCH, resized)
     app = App(cfg, player, background)
     bars, asked = None, 0.0
     events = deque()  # keys and clicks that are still to be handled
     try:
         while app.running:
             app.levels = bars.levels if bars else []
-            app.images, app.cell = terminal.images, terminal.cell()
+            terminal.measure()
+            app.big = terminal.big
+            app.images = terminal.images and terminal.theme.known  # shapes need the colours
             app.load_cover()
             terminal.paint(ui.draw(app, *terminal.size()))
 
-            wanted = app.screen == "playing" and cfg["view"] == "bars" and not app.bars_note
-            if wanted and not bars:
+            if app.wants_bars and not bars:
                 if shutil.which("cava"):
                     bars = Bars(ui.BARS)
                 else:
                     app.bars_note = "Install cava to see live bars."
                     continue
-            elif bars and not wanted:
+            elif bars and not app.wants_bars:
                 bars.close()
                 bars = None
+                continue  # draw them at rest
 
             now = time.monotonic()
+            if settled and now >= settled:
+                settled = terminal.shown_size = None
+                continue
             if now - asked >= ASK_COLORS:
                 terminal.ask_colors()
                 asked = now
 
             # Sleep until something visible can have changed.
-            moving = app.now and not player.state["pause"]
-            until = now + (SPIN if app.busy else TICK if moving else ASK_COLORS)
+            until = now + (SPIN if app.busy else TICK if app.moving else ASK_COLORS)
+            if settled:
+                until = min(until, settled)
             changed = False
             while app.running and not changed and (left := until - time.monotonic()) > 0:
                 sources = [terminal.fd, wake_out, player, *([bars] if bars else [])]
@@ -98,6 +113,8 @@ def run(terminal, player, cfg):
                             changed |= terminal.theme.learn(*event[1:])
                         elif event[0] == "images":
                             terminal.images = changed = True
+                        elif event[0] == "big":
+                            terminal.big = changed = True
                         else:
                             events.append(event)
                 changed |= handle(app, terminal, events)

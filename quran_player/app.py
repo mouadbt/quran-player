@@ -34,16 +34,17 @@ class App:
         self.query = ""
         self.typing = False
 
-        # Now Playing
+        # Queue
         self.queue = []
         self.places = {}  # path -> position in the queue
         self.pos = None  # position of the playing track
         self.queue_sel = self.queue_top = 0
-        self.queue_visible = True  # set while drawing: narrow windows have no room
         self.levels = []
         self.bars_note = ""
         self.images = False  # whether the terminal can show pictures
-        self.cell = 0.5  # width of a character divided by its height
+        self.big = False  # the same for big letters
+        self.help = False  # whether the list of keys is open
+        self.alone = False  # whether the player hides the list
         self.cover = None
         self.cover_loading = False
 
@@ -134,7 +135,7 @@ class App:
         self.refresh(keep=False)
 
     def play_selected(self):
-        if self.shown:
+        if self.shown and not self.alone:
             self.play(self.shown[self.sel])
 
     # ---------------------------------------------------------------- playback
@@ -142,6 +143,17 @@ class App:
     @property
     def now(self):
         return None if self.pos is None else self.queue[self.pos]
+
+    @property
+    def moving(self):
+        """Whether something is playing right now."""
+        return bool(self.now and not self.player.state["pause"])
+
+    @property
+    def wants_bars(self):
+        """cava hears everything the speakers play, so it only runs while we play.
+        Otherwise the bars would dance to other apps."""
+        return self.screen != "setup" and self.cfg["view"] == "bars" and self.moving and not self.bars_note
 
     def _line_up(self, track):
         """Queue the whole library around one track."""
@@ -176,8 +188,8 @@ class App:
             self.player.send("cycle", "pause")
         elif self.cfg["shuffle"] and self.tracks:
             self.play(random.choice(self.tracks))
-        else:
-            self.play_selected()
+        elif self.shown:
+            self.play(self.shown[self.sel])
 
     def seek(self, seconds):
         if self.now:
@@ -211,13 +223,13 @@ class App:
     def set_view(self, view):
         self.cfg["view"] = view
 
-    def toggle_queue(self):
-        self.cfg["queue"] = not self.cfg["queue"]
+    def toggle_list(self):
+        self.alone = not self.alone
 
     def load_cover(self):
         """Fetch the picture of the playing file when it is about to be shown.
         The previous one stays until then, which takes a tenth of a second."""
-        wanted = self.images and self.screen == "playing" and self.cfg["view"] == "cover" and self.now
+        wanted = self.images and self.screen != "setup" and self.cfg["view"] == "cover" and self.now
         if not wanted or self.cover_loading or (self.cover and self.cover.path == self.now.path):
             return
         path = self.now.path
@@ -309,6 +321,9 @@ class App:
     # -------------------------------------------------------------------- keys
 
     def key(self, key):
+        if self.help:
+            self.help = False
+            return None
         if self.screen == "setup":
             return self._setup_key(key)
         if self.typing:
@@ -317,7 +332,8 @@ class App:
             key = key.lower()
         actions = {
             "q": self.quit,
-            "1": lambda: self.show("playing"),
+            "?": self.toggle_help,
+            "1": lambda: self.show("queue"),
             "2": lambda: self.show("library"),
             "f": self.open_setup,
             " ": self.toggle_pause,
@@ -326,6 +342,9 @@ class App:
             "left": lambda: self.seek(-SEEK),
             "right": lambda: self.seek(SEEK),
             "r": self.next_repeat,
+            "v": lambda: self.set_view(self.cycle("view")),
+            "tab": self.toggle_list,
+            "/": self.start_search,
             "s": self.toggle_shuffle,
             "j": lambda: self.move(1),
             "down": lambda: self.move(1),
@@ -340,7 +359,6 @@ class App:
         }
         if self.screen == "library":
             actions |= {
-                "/": self.start_search,
                 "o": lambda: self.set_sort(self.cycle("sort")),
                 "O": self.reverse_sort,
                 "enter": self.play_selected,
@@ -348,8 +366,6 @@ class App:
             }
         else:
             actions |= {
-                "v": lambda: self.set_view(self.cycle("view")),
-                "tab": self.toggle_queue,
                 "enter": lambda: self.play_queued(self.queue_sel),
             }
         if key in actions:
@@ -358,23 +374,31 @@ class App:
     def quit(self):
         self.running = False
 
+    def toggle_help(self):
+        self.help = not self.help
+
     def show(self, screen):
         self.screen = screen
+        self.alone = False
 
     def move(self, step):
+        if self.alone:
+            return
         if self.screen == "library":
             self.sel = move_to(self.sel + step, max(1, len(self.shown)))
-        elif self.queue and self.queue_visible:
+        elif self.queue:
             self.queue_sel = move_to(self.queue_sel + step, len(self.queue))
 
     def wheel(self, step):
+        if self.help:
+            return
         if self.screen == "setup":
             self.folder_sel = move_to(self.folder_sel + step, max(1, len(self.folders)))
         else:
             self.move(step * 3)
 
     def play_queued(self, index):
-        if self.queue and self.queue_visible:
+        if self.queue and not self.alone:
             self.queue_sel = index
             self.player.send("playlist-play-index", index)
             self.player.send("set_property", "pause", False)
@@ -386,6 +410,7 @@ class App:
         self.sel = index
 
     def start_search(self):
+        self.show("library")
         self.typing = True
 
     def _search_key(self, key):

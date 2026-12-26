@@ -10,17 +10,18 @@ import tempfile
 import time
 import unittest
 from collections import deque
+from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from quran_player import config, covers, library, ui
+from quran_player import config, covers, library, shapes, ui
 from quran_player.__main__ import handle
 from quran_player.app import App, edit
 from quran_player.covers import Cover
 from quran_player.library import Track, arrange, describe, search
 from quran_player.player import Player
 from quran_player.task import GRACE, Task
-from quran_player.term import Canvas, Theme, clip, parse, text_width
+from quran_player.term import Canvas, Terminal, Theme, clip, parse, text_width
 
 
 class FakePlayer:
@@ -106,15 +107,24 @@ class AppTest(Isolated):
         self.press(app, "s")
         self.assertEqual((app.now.num, app.pos), ("003", 2))
 
-    def test_position_stays_on_one_line_without_the_queue(self):
+    def test_position_is_shown_once(self):
         app = self.app([f"{n:04} file.mp3" for n in range(1, 1638)])
         self.press(app, "enter", "1")
-        self.assertIn("Queue 1/1637 ", ui.draw(app, 142, 38).text())
-        self.press(app, "tab")
-        for width in (60, 142):
-            text = ui.draw(app, width, 38).text()
-            self.assertIn("Now Playing 1/1637 ", text)
-            self.assertEqual(text.count("1637"), 1)
+        for size in ((60, 30), (142, 38)):
+            self.assertEqual(ui.draw(app, *size).text().count("1 of 1637 "), 1)
+
+    def test_player_alone(self):
+        app = self.app()
+        self.press(app, "enter", "tab")
+        text = ui.draw(app, 142, 38).text()
+        self.assertIn("Al-Fatihah", text)
+        self.assertNotIn("Ya-Sin", text)
+        self.press(app, "j", "enter")  # nobody sees the list, so nothing happens in it
+        self.assertEqual((app.sel, app.now.num), (0, "001"))
+        self.press(app, "/")
+        self.assertEqual((app.alone, app.screen, app.typing), (False, "library", True))
+        self.press(app, "esc", "tab")
+        self.assertIn("Ya-Sin", ui.draw(app, 80, 20).text())  # too small to hide it
 
     def test_space_starts_when_nothing_plays(self):
         app = self.app()
@@ -138,7 +148,7 @@ class AppTest(Isolated):
         nums = lambda: [t.num for t in app.shown]
         self.press(app, "G", "O")
         self.assertEqual((nums(), app.sel), (["036", "018", "001"], 0))
-        self.assertIn("name ↓", ui.draw(app, 142, 38).text())
+        self.assertIn("z to a", ui.draw(app, 142, 38).text())
         self.press(app, "o")  # on to length, in its usual direction
         self.assertEqual((app.cfg["sort"], app.cfg["descending"]), ("length", True))
         self.press(app, "o", "o")
@@ -157,13 +167,13 @@ class AppTest(Isolated):
         app.tasks[0].started -= GRACE
         app.tasks[0].total = 4
         app.tasks[0].finished.append(1)
-        for screen in ("setup", "library", "playing"):
+        for screen in ("setup", "library", "queue"):
             app.screen = screen
             for size in ((60, 16), (142, 38)):
                 canvas = ui.draw(app, *size)
                 self.assertIn("Scanning your folders", canvas.text())
                 self.assertIn("1 / 4", canvas.text())
-                self.assertEqual((canvas.spots, canvas.image), ([], None))
+                self.assertEqual(canvas.spots, [])
         app.screen = "library"
         events += [("key", "q"), ("click", 5, 9), ("wheel", 1)]
         handle(app, None, events)
@@ -186,15 +196,37 @@ class AppTest(Isolated):
             app.load_cover()
             app.load_cover()
             read.assert_called_once()
-        art, x, y, columns, rows = ui.draw(app, 142, 38).image
-        self.assertEqual((art, columns / rows), (wide, 4))
-        for w, h in ((60, 30), (76, 38), (240, 70)):
-            _, x, y, columns, rows = ui.draw(app, w, h).image
-            self.assertTrue(x > 8 and x + columns < w - 2 and y > 2 and y + rows < h - 12, (w, h, x, y, columns, rows))
+        kinds = lambda: [shape[0] for shape in ui.draw(app, 142, 38).shapes]
+        self.assertIn("cover", kinds())
         app.cover = none
-        canvas = ui.draw(app, 142, 38)
-        self.assertIsNone(canvas.image)
-        self.assertIn(ui.star(14)[3], canvas.text())
+        self.assertIn("star", kinds())
+        self.assertNotIn("cover", kinds())
+        app.images = False
+        self.assertEqual(kinds(), [])
+
+    def test_shapes_fit_every_font(self):
+        app = self.app()
+        self.press(app, "enter")
+        app.images = app.big = True
+        app.levels = [i / 22 for i in range(22)]
+        with mock.patch("sys.stdin"), mock.patch("sys.stdout"):
+            terminal = Terminal()
+        made = set()
+        for terminal.pixels in ((5, 11), (8, 17), (9, 20), (13, 27)):
+            for w, h, view, paused in product((60, 77, 101, 122, 145, 209), (17, 29, 44, 71), ("cover", "bars"), (0, 1)):
+                app.cfg["view"], app.player.state["pause"] = view, paused
+                for screen in ("setup", "library"):
+                    app.screen = screen
+                    for shape in ui.draw(app, w, h).shapes:
+                        for (_, kind, *details), _, _, _, _ in terminal._parts(*shape):
+                            key = kind, *details
+                            if key in made or kind == "wave":
+                                continue
+                            made.add(key)
+                            if kind == "box" or len(made) % 5 == 0:  # the big ones take long
+                                width, height, alpha = getattr(shapes, kind)(*details)
+                                self.assertEqual(len(alpha), width * height, key)
+        self.assertGreater(len(made), 100)
 
     def test_first_launch(self):
         folder = self.files("a/001.mp3", "b/002.mp3")
@@ -231,14 +263,27 @@ class AppTest(Isolated):
         for names in ((), (long,), [f"{n:03}.mp3" for n in range(1, 115)]):
             app = self.app(names)
             self.press(app, "enter")
-            for screen in ("setup", "library", "playing"):
-                for view in config.CHOICES["view"]:
-                    app.screen, app.cfg["view"] = screen, view
-                    for w in (20, 50, 63, 76, 90, 142, 240):
-                        for h in (5, 16, 22, 38, 70):
-                            canvas = ui.draw(app, w, h)
-                            for line in canvas.text().split("\n"):
-                                self.assertEqual(text_width(line), w, (screen, view, w, h, line))
+            for screen, view, able in product(("setup", "library", "queue"), config.CHOICES["view"], (False, True)):
+                app.screen, app.cfg["view"] = screen, view
+                app.images = app.big = able
+                app.alone = able and view == "bars"
+                for w, h in product((20, 50, 60, 63, 76, 90, 142, 240), (5, 16, 22, 24, 38, 70)):
+                    canvas = ui.draw(app, w, h)
+                    for line in canvas.text().split("\n"):
+                        self.assertEqual(text_width(line), w, (screen, view, w, h, line))
+                    for kind, x, y, columns, rows, *_ in canvas.shapes:
+                        inside = x >= 0 and y >= 0 and columns > 0 and x + columns <= w and y + rows <= h
+                        self.assertTrue(inside, (screen, view, w, h, kind, x, y, columns, rows))
+
+    def test_help(self):
+        app = self.app()
+        app.key("?")
+        for w, h in ((60, 16), (142, 38)):
+            text = ui.draw(app, w, h).text()
+            for _, what in ui.HELP:
+                self.assertIn(what, text)
+        app.key("q")  # any key only closes it
+        self.assertEqual((app.help, app.running), (False, True))
 
     def test_clicks(self):
         app = self.app()
@@ -250,14 +295,24 @@ class AppTest(Isolated):
             y, line = next((y, l) for y, l in enumerate(canvas.text().split("\n")) if label in l)
             canvas.hit(line.index(label), y)()
 
-        click("1 Now Playing")
-        self.assertEqual(app.screen, "playing")
-        click("bars")
+        click("1 queue")
+        self.assertEqual(app.screen, "queue")
+        click("v cover")
         self.assertEqual(app.cfg["view"], "bars")
         click("036")
         self.assertIn(("playlist-play-index", 2), app.player.sent)
-        click("repeat: off")
+        click("r repeat")
         self.assertEqual(app.player.mode, "all")
+
+    def test_bars_only_listen_while_playing(self):
+        app = self.app(view="bars")
+        app.key("enter")
+        app.show("queue")
+        self.assertFalse(app.wants_bars)  # nothing is playing yet
+        app.player_changed()
+        self.assertTrue(app.wants_bars)
+        app.player.state["pause"] = True
+        self.assertFalse(app.wants_bars)
 
 
 class LibraryTest(Isolated):
@@ -355,8 +410,8 @@ class TermTest(unittest.TestCase):
         ], b"\033"))
 
     def test_parse_waits_for_the_rest(self):
-        whole = b"\033]4;2;rgb:9b9b/8b8b/6d6d\033\\\033_Gi=7114;OK\033\\\033_Gi=7114;EBAD:no\033\\\033[5~" + "ك".encode()
-        events = [("color", "accent", (155, 139, 109)), ("images",), ("key", "pgup"), ("key", "ك")]
+        whole = b"\033]4;4;rgb:9b9b/8b8b/6d6d\033\\\033_Gi=7114;OK\033\\\033_Gi=7114;EBAD:no\033\\\033]4;5;rgb:00/00/ff\033\\\033[1;3R\033[1;1R\033[5~" + "ك".encode()
+        events = [("color", "accent", (155, 139, 109)), ("images",), ("color", "second", (0, 0, 255)), ("big",), ("key", "pgup"), ("key", "ك")]
         for cut in range(len(whole)):
             first, rest = parse(whole[:cut])
             second, _ = parse(rest + whole[cut:])
@@ -371,11 +426,66 @@ class TermTest(unittest.TestCase):
 
     def test_theme_mixes_once_colours_are_known(self):
         theme = Theme()
-        self.assertEqual(theme.sgr("tint accent"), "\033[0;7;32m")
-        for name, rgb in {"fg": (200,) * 3, "bg": (0,) * 3, "accent": (100,) * 3}.items():
+        self.assertEqual(theme.sgr("high accent"), "\033[0;7;34m")
+        for name, rgb in {"fg": (200,) * 3, "bg": (0,) * 3, "accent": (100,) * 3, "second": (50,) * 3}.items():
             self.assertTrue(theme.learn(name, rgb))
         self.assertFalse(theme.learn("bg", (0, 0, 0)))
-        self.assertEqual(theme.sgr("tint accent"), "\033[0;48;2;16;16;16;32m")
+        self.assertEqual(theme.sgr("main accent"), "\033[0;48;2;27;27;27;38;2;100;100;100m")
+
+    def test_shapes(self):
+        def rows(shape):
+            width, height, alpha = shape
+            self.assertEqual(len(alpha), width * height)
+            return [alpha[i : i + width] for i in range(0, len(alpha), width)]
+
+        box = rows(shapes.box(50, 30, 15, 4))
+        self.assertEqual(box, box[::-1])
+        self.assertEqual((box[0][0], box[0][25], box[15][2], box[3][45]), (0, 255, 255, 255))
+        self.assertEqual(len(rows(shapes.foot(12, 6))), 6)
+        for size in ((300, 200), (200, 300), (700, 120)):
+            star = rows(shapes.star(*size, 26))
+            self.assertFalse(any(star[0]) or any(row[-1] for row in star))
+            self.assertTrue(any(map(any, star)))
+            shade = rows(shapes.shade(*size, 26))
+            self.assertLess(shade[size[1] // 3][100], shade[-30][100])
+        self.assertEqual(len(shapes.wave(333, 20, 3, 4)[2]), 333 * 20)
+
+    def test_paint(self):
+        """Only what changed is written, and big letters are wiped as a whole."""
+        terminal = Terminal.__new__(Terminal)
+        with mock.patch("sys.stdin"), mock.patch("sys.stdout"):
+            terminal.__init__()
+        written = []
+        terminal.write = written.append
+        terminal.pixels = 10, 20
+        for name, rgb in {"fg": (200,) * 3, "bg": (0,) * 3, "accent": (100,) * 3, "second": (50,) * 3}.items():
+            terminal.theme.learn(name, rgb)
+
+        def paint(title, fraction):
+            written.clear()
+            canvas = Canvas(40, 8, True, True)
+            canvas.surface(0, 0, 40, 8, "main")
+            canvas.large(4, 2, title, "main", 2)
+            canvas.shapes.append(("wave", 4, 5, 30, 1, fraction, True))
+            terminal.paint(canvas)
+            return "".join(written)
+
+        self.assertIn("a=t", paint("Hud", 0.5))
+        self.assertEqual(paint("Hud", 0.5), "")
+        terminal.shown_size = None  # what a resize does, even one back to the same size
+        self.assertIn("a=t", paint("Hud", 0.5))
+        moved = paint("Hud", 0.6)
+        self.assertNotIn("a=t", moved)  # the same pictures at another place
+        self.assertNotIn("Hud", moved)
+        renamed = paint("Nuh", 0.6)
+        self.assertEqual(renamed.count("\033[2K"), 2)
+        self.assertNotIn("a=p", renamed)
+
+        art = Cover("/x", b"")
+        terminal._place([("cover", 0, 0, 9, 6, "", art)])
+        out = "".join(terminal._place([]))  # covers are big, so they are not kept
+        self.assertIn("d=I", out)
+        self.assertFalse([key for key in terminal.sent if key[1] == "cover"])
 
     def test_edit(self):
         self.assertEqual(edit("~/a/b/", "ctrl+w"), "~/a/")
